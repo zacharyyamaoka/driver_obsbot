@@ -186,6 +186,18 @@ class V4l2ControlPlane:
             raise V4l2ControlError(errno.EBADF, f"{self.device_path} control plane is not open")
         return self._file_descriptor
 
+    def _ioctl(self, request: int, payload: bytes) -> bytes:
+        """One ioctl on the open device: the ONLY place this class touches the kernel.
+
+        WHY one seam (driver_obsbot, 2026-12-10): the twin's control plane
+        (:class:`driver_obsbot.controls.TwinControlPlane`) overrides just this and
+        :meth:`open` / :meth:`close`, answering the same packed structs as the
+        uvcvideo driver. Every rule above it (clamping, the writable check, menu
+        holes, the error messages) is then this class's own code on both backends.
+        """
+
+        return fcntl.ioctl(self._require_fd(), request, payload)
+
     @staticmethod
     def _control_id(name: str) -> int:
         try:
@@ -200,7 +212,7 @@ class V4l2ControlPlane:
         control_id = self._control_id(name)
         payload = struct.pack(_QUERYCTRL_LAYOUT, control_id, 0, b"", 0, 0, 0, 0, 0)
         try:
-            raw = fcntl.ioctl(self._require_fd(), VIDIOC_QUERYCTRL, payload)
+            raw = self._ioctl(VIDIOC_QUERYCTRL, payload)
         except OSError as exc:
             raise V4l2ControlError(
                 exc.errno, f"{self.device_path}: querying {name!r} failed: {exc.strerror}"
@@ -234,7 +246,7 @@ class V4l2ControlPlane:
         for index in range(descriptor.minimum, descriptor.maximum + 1):
             payload = struct.pack(_QUERYMENU_LAYOUT, control_id, index, b"", 0)
             try:
-                raw = fcntl.ioctl(self._require_fd(), VIDIOC_QUERYMENU, payload)
+                raw = self._ioctl(VIDIOC_QUERYMENU, payload)
             except OSError:
                 continue
             _, _, label, _ = struct.unpack(_QUERYMENU_LAYOUT, raw)
@@ -247,7 +259,7 @@ class V4l2ControlPlane:
         control_id = self._control_id(name)
         payload = struct.pack(_CONTROL_LAYOUT, control_id, 0)
         try:
-            raw = fcntl.ioctl(self._require_fd(), VIDIOC_G_CTRL, payload)
+            raw = self._ioctl(VIDIOC_G_CTRL, payload)
         except OSError as exc:
             raise V4l2ControlError(
                 exc.errno, f"{self.device_path}: reading {name!r} failed: {exc.strerror}"
@@ -276,7 +288,7 @@ class V4l2ControlPlane:
         clamped = min(max(int(value), descriptor.minimum), descriptor.maximum)
         payload = struct.pack(_CONTROL_LAYOUT, self._control_id(name), clamped)
         try:
-            fcntl.ioctl(self._require_fd(), VIDIOC_S_CTRL, payload)
+            self._ioctl(VIDIOC_S_CTRL, payload)
         except OSError as exc:
             raise V4l2ControlError(
                 exc.errno,

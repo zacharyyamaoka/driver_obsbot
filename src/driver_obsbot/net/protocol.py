@@ -31,6 +31,14 @@ output         what                                                             
 
 Input ``command``: :class:`CameraCommand` JSON.
 
+Config over the network (driver_obsbot, 2026-12-10): ops ``conf_list``, ``conf_get`` and
+``conf_set`` reach every V4L2 control by name (``control``) in raw V4L2 units (``value``); the reply
+carries the value the camera reports afterwards (``control``, ``value``) or, for ``conf_list``, the
+whole table (``controls``). The camera decides acceptance (clamp, step, menu holes, inactive), and a
+refusal is ``accepted: false`` with the device's reason. WHY still ``obsbot-net/1``: the change is
+additive. A reader of an older version ignores the new reply keys (:func:`parse_known`); an older
+gateway refuses a ``conf_*`` command as a bad command (a ``seq -1`` reply), so nothing hangs.
+
 WHY last-writer-wins, not a lease (dispatcher-approved 2026-11-14). The belt has a lease because
 two owners moving it unknowingly carried pick items out of the arm's reach, and its node is the
 belt's only way in. Neither holds here:
@@ -82,8 +90,10 @@ OWN_MOVE_WINDOW_S = 4.0
 #: goto: absolute aim (any subset of pan_deg / tilt_deg / zoom); move_by: relative (deltas);
 #: center: pan 0, tilt 0, widest zoom; snapshot: one frame for this sender (``full`` = capture
 #: resolution, ``after_wall`` = only a frame captured after that host wall time); ping: a reply.
-OPS = ("goto", "move_by", "center", "snapshot", "ping")
+#: conf_list / conf_get / conf_set: the V4L2 controls by name (module docstring).
+OPS = ("goto", "move_by", "center", "snapshot", "ping", "conf_list", "conf_get", "conf_set")
 MOVE_OPS = ("goto", "move_by", "center")
+CONF_OPS = ("conf_list", "conf_get", "conf_set")
 
 
 @dataclass(frozen=True)
@@ -98,6 +108,8 @@ class CameraCommand:
     full: bool | None = None
     after_wall: float | None = None
     reason: str | None = None  # why the move (logged)
+    control: str | None = None  # conf_get / conf_set: the V4L2 control's name (driver_obsbot.v4l2.CONTROL_IDS)
+    value: int | None = None  # conf_set: the raw V4L2 value asked for
     version: int = PROTOCOL_VERSION
 
     def __post_init__(self) -> None:
@@ -113,6 +125,11 @@ class CameraCommand:
             raise ValueError(f"zoom must be an integer, got {self.zoom!r}")
         if self.op == "goto" and self.pan_deg is None and self.tilt_deg is None and self.zoom is None:
             raise ValueError("goto needs at least one of pan_deg, tilt_deg, zoom")
+        if self.op in ("conf_get", "conf_set") and (not isinstance(self.control, str)
+                                                    or not self.control.strip()):
+            raise ValueError(f"{self.op} needs control (a control name)")
+        if self.op == "conf_set" and (isinstance(self.value, bool) or not isinstance(self.value, int)):
+            raise ValueError(f"conf_set needs an integer value, got {self.value!r}")
 
     def to_json(self) -> str:
         return json.dumps({k: v for k, v in asdict(self).items() if v is not None})
@@ -145,6 +162,9 @@ class CameraReply:
     moves_seq: int | None = None
     wall: float = field(default_factory=time.time)
     version: int = PROTOCOL_VERSION
+    control: str | None = None  # conf_get / conf_set: which control
+    value: int | None = None  # conf_get / conf_set: the value the camera reports now
+    controls: dict[str, Any] | None = None  # conf_list: name -> {value, minimum, maximum, step, ...}
 
     def to_json(self) -> str:
         return json.dumps(asdict(self))

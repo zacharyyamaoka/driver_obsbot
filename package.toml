@@ -17,3 +17,21 @@ docs = "https://zacharyyamaoka.github.io/driver-obsbot/"
 # url = "https://python-pillow.org/"
 # kind = "stock"
 # for = "compositing marks into images"
+
+[[built_on]]
+name = "uvcvideo (Linux V4L2)"
+url = "https://www.kernel.org/doc/html/latest/userspace-api/media/v4l/vidioc-queryctrl.html"
+kind = "stock"
+for = "the camera's control plane, through fcntl.ioctl"
+
+[[built_on]]
+name = "opencv-python"
+url = "https://github.com/opencv/opencv-python"
+kind = "stock"
+for = "frames (V4L2 capture) and JPEG encoding"
+
+[[built_on]]
+name = "dora-rs"
+url = "https://github.com/dora-rs/dora"
+kind = "stock"
+for = "the always-on network node (0.5.0 exactly)"

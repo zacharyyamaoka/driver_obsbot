@@ -7,9 +7,11 @@ standard library alone — see :mod:`driver_obsbot.v4l2`.
 
 from __future__ import annotations
 
+import errno
 import importlib
 import time
-from typing import Any
+from collections.abc import Mapping
+from typing import TYPE_CHECKING, Any
 
 from .discovery import camera_key, resolve_device_path
 from .models import OBSBOT, PtzModel, model_of_device
@@ -23,7 +25,10 @@ from .types import (
     PtzLimits,
     PtzState,
 )
-from .v4l2 import V4l2ControlError, V4l2ControlPlane
+from .v4l2 import CONTROL_IDS, ControlDescriptor, V4l2ControlError, V4l2ControlPlane
+
+if TYPE_CHECKING:
+    from .config import ObsbotConfig
 
 #: Frames discarded after ``VIDIOC_STREAMON``.  A UVC camera delivers stale or
 #: half-exposed buffers immediately after streaming starts, and auto-exposure
@@ -116,6 +121,7 @@ class ObsbotPtzCamera:
         image_controls: ImageControls | None = NEUTRAL_IMAGE_CONTROLS,
         warmup_frames: int = DEFAULT_WARMUP_FRAMES,
         mount: CameraMount | None | str = "auto",
+        controls: Mapping[str, int] | None = None,
     ):
         if width <= 0 or height <= 0:
             raise ValueError(f"width and height must be > 0, got {width}x{height}")
@@ -137,6 +143,9 @@ class ObsbotPtzCamera:
         self.rate_hz = float(rate_hz)
         self.image_controls = image_controls
         self.warmup_frames = int(warmup_frames)
+        #: Raw V4L2 control values written on every :meth:`open` after the image controls
+        #: (:meth:`apply_controls`); the device accepts, clamps, quantises or refuses each.
+        self.controls: dict[str, int] = check_control_names(controls)
 
         self.device_path: str | None = None
         self._controls: V4l2ControlPlane | None = None
@@ -173,6 +182,14 @@ class ObsbotPtzCamera:
 
         if self.image_controls is not None:
             self.apply_image_controls(self.image_controls)
+        if self.controls:
+            try:
+                self.apply_controls(self.controls)
+            except (V4l2ControlError, KeyError):
+                # WHY close: a refused configuration must not leave a half-open camera behind.
+                self._controls.close()
+                self._controls = None
+                raise
 
         opencv = _load_opencv()
         capture = opencv.VideoCapture(self.device_path, opencv.CAP_V4L2)
@@ -572,3 +589,112 @@ class ObsbotPtzCamera:
             white_balance_temperature_k=values.get("white_balance_temperature_k"),
             power_line_frequency=values.get("power_line_frequency"),
         )
+
+    # ------------------------------------------------- config (V4L2 controls, raw)
+
+    @classmethod
+    def from_config(cls, config: ObsbotConfig) -> Any:
+        """A camera built from an :class:`~driver_obsbot.config.ObsbotConfig` (not opened)."""
+
+        return cls(**config.camera_kwargs())
+
+    def conf_names(self) -> tuple[str, ...]:
+        """The controls this device exposes, by this package's names (``CONTROL_IDS``)."""
+
+        control_plane = self._require_controls()
+        names: list[str] = []
+        for name in CONTROL_IDS:
+            try:
+                control_plane.describe(name)
+            except V4l2ControlError:
+                continue
+            names.append(name)
+        return tuple(names)
+
+    def conf_describe(self, name: str) -> ControlDescriptor:
+        """Range, step, default, type and flags (inactive, read-only) as the device reports them now."""
+
+        return self._require_controls().describe(name)
+
+    def conf_menu(self, name: str) -> dict[int, str]:
+        """A menu control's entries as the device lists them (holes absent)."""
+
+        return self._require_controls().menu_items(name)
+
+    def conf_get(self, name: str) -> int:
+        """One control's current value, raw V4L2 units (pan/tilt in device arc-seconds).
+
+        Raises ``KeyError`` for a name this package does not know and :class:`V4l2ControlError`
+        when the device will not answer.
+        """
+
+        return self._require_controls().get(name)
+
+    def conf_set(self, name: str, value: int) -> int:
+        """Write one control, raw V4L2 units, and return what the device reports afterwards.
+
+        The device decides, on both backends: an out-of-range integer is clamped, an off-step one
+        rounded to the nearest step, a menu index it does not list refused
+        (:class:`V4l2ControlError`, EINVAL), an inactive control refused
+        (:class:`~driver_obsbot.v4l2.ControlUnavailableError`: turn its automatic master off
+        first). ``pan_absolute`` / ``tilt_absolute`` are the DEVICE's sign and frame: use
+        :meth:`move_to` for degrees in the picture's frame.
+        """
+
+        return self._require_controls().set(name, value)
+
+    def conf_table(self) -> dict[str, dict[str, Any]]:
+        """Every control's value and description, JSON-ready (the service's ``conf_list``)."""
+
+        table: dict[str, dict[str, Any]] = {}
+        for name in self.conf_names():
+            descriptor = self.conf_describe(name)
+            row: dict[str, Any] = {
+                "value": self.conf_get(name), "minimum": descriptor.minimum,
+                "maximum": descriptor.maximum, "step": descriptor.step,
+                "default": descriptor.default, "type": descriptor.control_type,
+                "writable": descriptor.writable, "inactive": descriptor.inactive,
+                "driver_name": descriptor.driver_name,
+            }
+            if descriptor.is_menu:
+                row["menu"] = {str(index): label for index, label in self.conf_menu(name).items()}
+            table[name] = row
+        return table
+
+    def apply_controls(self, controls: Mapping[str, int]) -> dict[str, int]:
+        """Write several controls, automatic masters first, returning what the device reports.
+
+        WHY masters first: ``white_balance_automatic=0`` must land before
+        ``white_balance_temperature_k`` or the device refuses the temperature as inactive.
+        The first refusal raises (the caller asked for these values; a silent skip would hide it),
+        unlike :meth:`apply_image_controls`, which skips inactive controls by design.
+        """
+
+        requested = check_control_names(controls)
+        order = sorted(requested, key=lambda name: (name not in _MASTERS, list(requested).index(name)))
+        return {name: self.conf_set(name, requested[name]) for name in order}
+
+
+#: uvcvideo's automatic "master" controls on this camera (controls.MASTERS without the import cycle).
+_MASTERS = ("white_balance_automatic", "auto_exposure", "focus_automatic_continuous")
+
+#: errno values with which a device REFUSES a value (vs. a device that is gone: ENODEV, EIO, ...).
+REFUSAL_ERRNOS = frozenset({errno.EINVAL, errno.ERANGE, errno.EACCES})
+
+
+def check_control_names(controls: Mapping[str, int] | None) -> dict[str, int]:
+    """``controls`` as a plain dict, every name known (``KeyError`` names the known ones)."""
+
+    if not controls:
+        return {}
+    out: dict[str, int] = {}
+    for name, value in dict(controls).items():
+        if name not in CONTROL_IDS:
+            known = ", ".join(sorted(CONTROL_IDS))
+            raise KeyError(f"unknown control {name!r}; known controls: {known}")
+        if isinstance(value, bool):
+            value = int(value)
+        if not isinstance(value, int):
+            raise TypeError(f"control {name!r} takes an integer (raw V4L2 units), got {value!r}")
+        out[name] = value
+    return out

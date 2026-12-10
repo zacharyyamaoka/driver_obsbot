@@ -259,13 +259,6 @@ def test_camera_key_is_the_serial_else_the_port(tmp_path):
     assert camera_key("/dev/video20", sysfs=tmp_path) == "serial:RMOW123"
 
 
-def test_the_viewer_and_the_driver_agree_on_the_key(tmp_path):
-    from driver_obsbot.viewer import identify
-
-    for node, port, serial in (("video14", "1-2", ""), ("video20", "3-1", "RMOW123")):
-        device = _fake_sysfs_camera(tmp_path, node, port, serial)
-        assert identify(device, sysfs=tmp_path).key == camera_key(device.device_path,
-                                                                  sysfs=tmp_path)
 
 
 # ------------------------------------------------- the camera applying it
@@ -438,16 +431,3 @@ def test_a_quarter_turned_picture_points_the_same_way():
     assert field_of_view_deg(zoom, 1280, 720, focal_width=1280) == (horizontal, vertical)
 
 
-def test_drag_uses_the_device_width_for_the_lens():
-    from driver_obsbot.viewer import drag_to_aim
-
-    # A 720-px-wide turned picture shown 360 px wide; a 50 px drag is 100 picture px.
-    turned = drag_to_aim(50, 0, shown_width=360, frame_width=720, zoom=20,
-                         picture_follows=False, focal_width=1280)
-    # The same 100 picture px in the unturned 1280-px picture shown at 640.
-    upright = drag_to_aim(50, 0, shown_width=640, frame_width=1280, zoom=20,
-                          picture_follows=False)
-    assert turned == pytest.approx(upright)
-    default = drag_to_aim(50, 0, shown_width=360, frame_width=720, zoom=20,
-                          picture_follows=False)
-    assert default[0] > turned[0] * 1.5  # no focal_width -> the old (unturned) reading

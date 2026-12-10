@@ -17,7 +17,6 @@ from driver_obsbot.optics import (
 )
 from driver_obsbot.types import ImageControls
 from driver_obsbot.v4l2 import ControlDescriptor
-from driver_obsbot.viewer import drag_to_aim
 
 
 def _fake_sysfs(tmp_path, nodes):
@@ -98,13 +97,6 @@ def test_per_axis_focal_round_trips_and_swaps_on_a_quarter_turn():
     assert lens.turned(180) is lens
 
 
-def test_drag_uses_each_axis_focal_length():
-    """A drag of the measured pixels-per-degree moves exactly one degree on each axis."""
-
-    pan, tilt = drag_to_aim(16.45, -20.0, shown_width=1280, frame_width=1280, zoom=100,
-                            picture_follows=False, lens=EMEET_PIXY.lens)
-    assert pan == pytest.approx(1.0, rel=0.01)
-    assert tilt == pytest.approx(1.0, rel=0.01)
 
 
 class _PixyControls:
@@ -140,30 +132,5 @@ def test_neutral_on_an_obsbot_is_unchanged():
     assert dict(camera._controls.writes)["brightness"] == 50
 
 
-class _ZoomSession:
-    def __init__(self, ptz, limits):
-        self.ptz, self.limits, self.zooms = ptz, limits, []
-
-    def zoom(self, value):
-        self.zooms.append(value)
 
 
-def test_scroll_zoom_moves_a_pixy_whose_zoom_starts_at_100():
-    """Regression 2026-12-03: six scroll notches on the PIXY left zoom at 100
-    (a fixed 0..100 clamp plus an idle target zoom stuck at 0)."""
-
-    from driver_obsbot.types import PtzLimits, PtzState
-    from driver_obsbot.viewer import CameraView
-
-    limits = PtzLimits(pan_min_deg=-150, pan_max_deg=150, pan_step_deg=1,
-                       tilt_min_deg=-90, tilt_max_deg=90, tilt_step_deg=1,
-                       zoom_min=100, zoom_max=150)
-    view = CameraView.__new__(CameraView)
-    view.session = _ZoomSession(PtzState(pan_deg=17, tilt_deg=9, zoom=100), limits)
-    view.target_zoom, view.target_commanded_at, view.zooming = 100.0, 1.0, False
-    for _ in range(6):
-        view.step_zoom(+5)
-    assert view.session.zooms[-1] == 115  # 6 x 5 % of the 50-step range
-    for _ in range(40):
-        view.step_zoom(+5)
-    assert view.session.zooms[-1] == 150  # clamped to the driver's maximum

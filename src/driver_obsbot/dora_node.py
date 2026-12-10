@@ -15,8 +15,10 @@ This module adds what a network device needs around it:
 - **Outputs** (``driver_obsbot/net/protocol.py`` defines them): ``image`` (JPEG <= 960 px, <= 10 Hz, dora-hub's
   image metadata), ``state`` (pose, limits, the move log's head, 2 Hz and per move), ``health``
   (1 Hz), ``reply`` (per command), ``snapshot`` (a capture-resolution frame per request).
-- **Input** ``command``: goto / move_by / center in degrees, snapshot, ping. Last writer wins,
-  every move logged (protocol.py says why there is no lease).
+- **Input** ``command``: goto / move_by / center in degrees, snapshot, ping, and conf_list /
+  conf_get / conf_set over the V4L2 controls (raw units; the camera accepts, clamps or refuses).
+  Last writer wins, every move logged (protocol.py says why there is no lease); a conf_set that
+  moves the gimbal (pan/tilt/zoom_absolute) is logged as a move too.
 - **PTZ without a picture.** When another app holds the stream (obsbot-viewer, an old obsbot-tap),
   the node keeps serving pan / tilt / zoom and state over the control plane, which the kernel
   shares (docs/Log.md, Finding 3), says so in ``health``, and retries the stream every 2 s.
@@ -60,6 +62,7 @@ from pathlib import Path
 from typing import Any
 
 from driver_obsbot.net.protocol import (
+    CONF_OPS,
     EXTERNAL_MOVE_DEG,
     HEALTH_RATE_HZ,
     IMAGE_MAX_WIDTH,
@@ -362,9 +365,9 @@ class CameraService:
             after = max(command.after_wall or 0.0, self.clock() - 0.05)
             self._full_waits.append((command, after, self.monotonic() + FULL_SNAPSHOT_TIMEOUT_S))
             return [self._reply(command, True, "queued: the next frame at capture resolution")]
-        if command.op in MOVE_OPS:
+        if command.op in MOVE_OPS or command.op in CONF_OPS:
             if self._control_thread is None:  # not started (a direct call): do it here
-                return self._move(command)
+                return self._control_command(command)
             self._moves.put(command)  # the control thread moves; its reply comes through drain()
             return []
         return [self._reply(command, False, f"unknown op {command.op}")]
@@ -388,7 +391,7 @@ class CameraService:
                 command = None
             if command is not None:
                 try:
-                    self._outbox.extend(self._move(command))
+                    self._outbox.extend(self._control_command(command))
                 except Exception as exc:  # noqa: BLE001 - the control thread must outlive any command
                     self._outbox.append(self._reply(command, False, f"{type(exc).__name__}: {exc}"))
             if self.monotonic() >= next_poll:
@@ -423,6 +426,54 @@ class CameraService:
         reply = self._reply(command, True, "", pose=after, settle_until_wall=now + SETTLE_S)
         return [reply, ("state", self.state_json(), {})]
 
+    def _control_command(self, command: CameraCommand) -> list[tuple[str, Any, dict[str, Any]]]:
+        return self._conf(command) if command.op in CONF_OPS else self._move(command)
+
+    def _conf(self, command: CameraCommand) -> list[tuple[str, Any, dict[str, Any]]]:
+        """conf_list / conf_get / conf_set on the control plane. The camera decides: a refused value
+        (EINVAL, ERANGE, EACCES, an unknown name) is a refusal with its reason and keeps the control
+        plane open; any other error means the camera went away, as in :meth:`_move`."""
+
+        from .camera import REFUSAL_ERRNOS
+        from .v4l2 import V4l2ControlError
+
+        if not self._open_control():
+            return [self._reply(command, False, f"no camera: {self.control_error}")]
+        camera = self.control
+        name = command.control
+        try:
+            if command.op == "conf_list":
+                table = camera.conf_table()
+                return [self._reply(command, True, f"{len(table)} controls", controls=table)]
+            if command.op == "conf_get":
+                return [self._reply(command, True, "", control=name, value=camera.conf_get(name))]
+            before = camera.ptz
+            value = camera.conf_set(name, int(command.value))
+            after = camera.ptz
+        except KeyError as exc:
+            return [self._reply(command, False, str(exc.args[0] if exc.args else exc), control=name)]
+        except V4l2ControlError as exc:
+            if exc.errno in REFUSAL_ERRNOS:
+                return [self._reply(command, False, f"refused by the camera: {exc}", control=name)]
+            self._drop_control(f"{type(exc).__name__}: {exc}")
+            return [self._reply(command, False, f"camera error: {self.control_error}", control=name)]
+        except Exception as exc:  # noqa: BLE001 - unplugged mid-command: refuse, reopen later
+            self._drop_control(f"{type(exc).__name__}: {exc}")
+            return [self._reply(command, False, f"camera error: {self.control_error}", control=name)]
+        outputs = []
+        now = self.clock()
+        if (before.pan_deg, before.tilt_deg, before.zoom) != (after.pan_deg, after.tilt_deg, after.zoom):
+            # A raw PTZ write moves the gimbal: logged with its sender like any move, never as external.
+            self.pose = after
+            self._own_move_until = self.monotonic() + OWN_MOVE_WINDOW_S
+            self._record_move(by=command.sender, op="conf_set", before=before, after=after,
+                              external=False, reason=command.reason or f"{name}={command.value}", wall=now)
+            outputs.append(("state", self.state_json(), {}))
+        reply = self._reply(command, True, "" if value == command.value else
+                            f"the camera holds {value} (asked {command.value})",
+                            control=name, value=value)
+        return [reply, *outputs]
+
     def _drop_control(self, why: str) -> None:
         self.control_error = why
         camera, self.control = self.control, None
@@ -448,14 +499,15 @@ class CameraService:
                 self.log(f"obsbot_node: could not append the move log: {exc}")
 
     def _reply(self, command: CameraCommand, accepted: bool, reason: str, *, pose: Any = None,
-               settle_until_wall: float | None = None) -> tuple[str, Any, dict[str, Any]]:
+               settle_until_wall: float | None = None,
+               **conf: Any) -> tuple[str, Any, dict[str, Any]]:
         pose = pose or self.pose
         reply = CameraReply(
             seq=command.seq, sender=command.sender, op=command.op, accepted=accepted,
             reason=reason, pan_deg=None if pose is None else round(pose.pan_deg, 2),
             tilt_deg=None if pose is None else round(pose.tilt_deg, 2),
             zoom=None if pose is None else pose.zoom, settle_until_wall=settle_until_wall,
-            moves_seq=self.moves_seq, wall=self.clock())
+            moves_seq=self.moves_seq, wall=self.clock(), **conf)
         return ("reply", reply.to_json(), {})
 
     # ---- periodic ------------------------------------------------------------------------------

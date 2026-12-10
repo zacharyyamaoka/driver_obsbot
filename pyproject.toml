@@ -5,13 +5,41 @@ description = "OBSBOT PTZ webcam driver: V4L2 controls and frames in, the same A
 readme = "README.md"  # WHY not ../README.md: hatchling refuses a readme outside the project; this one points up
 license = "MIT"
 authors = [{name = "Zach Yamaoka"}]
-requires-python = ">=3.12"
+# WHY >=3.10, not the template's 3.12: the obsbot-net service venv (dora/setup_venv.sh) is Python 3.11, and
+# driver_obsbot.net runs on whatever Python the Windows camera box has; the bam_ws package said >=3.10.
+requires-python = ">=3.10"
 # WHY .python-version = 3.13: mkdocs-gallery 0.10.4 (its latest, 2024) uses ast.Str, removed in Python 3.14.
 # Lift the pin when it ships a fix, or when the docs move to Zensical.
+# WHY no runtime dependencies: the control plane (pan/tilt/zoom, every V4L2 control) is the kernel's uvcvideo
+# driver through fcntl.ioctl, standard library only. The "vendor SDK" of this camera is the kernel itself.
 dependencies = []
 
+[project.optional-dependencies]
+# Frames (the capture plane) and the twin's synthetic frames. Versions: what bam_ws's lock ran on 2026-12-10;
+# uv.lock pins them exactly.
+hardware = [
+    "numpy>=2.2",
+    "opencv-python>=5.0,<6",
+]
+# The dora-rs network node. WHY exactly 0.5.0: the coordinator, the daemons and the Windows camera box all
+# run dora-rs 0.5.0 (dora-message 0.8.0); daemons of other versions refuse each other.
+dora = [
+    "numpy>=2.2",
+    "opencv-python>=5.0,<6",
+    "dora-rs==0.5.0",
+    "pyarrow>=19,<23",
+]
+
+[project.scripts]
+obsbot-net = "driver_obsbot.net.cli:main"
+
+# robotparts PEP 0008 §3: robotparts.drivers.obsbot resolves through this entry point (robotparts imports
+# nothing from here until it is used).
+[project.entry-points."robotparts.drivers"]
+obsbot = "driver_obsbot"
+
 [dependency-groups]
-dev = ["pytest>=8"]
+dev = ["pytest>=8", "numpy>=2.2", "opencv-python>=5.0,<6"]
 # WHY pinned majors: every package's site must look the same; bump them here in the template, then `copier update`.
 docs = [
     "mkdocs>=1.6,<2",          # 2.0 drops plugins; stay on 1.x until Zensical
@@ -30,3 +58,7 @@ packages = ["src/driver_obsbot"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 120
+target-version = "py310"

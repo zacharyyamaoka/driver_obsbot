@@ -1,3 +1,4 @@
 #!/bin/sh
 # obsbot-net from the service's venv, from any cwd (the CLI itself is standard library only).
-exec "${OBSBOT_NET_VENV:-$HOME/.local/share/obsbot-net/venv}/bin/python" -m driver_obsbot.net.cli "$@"
+# WHY driver-obsbot-venv: dora/setup_venv.sh says why (the live service keeps bam_ws's venv).
+exec "${OBSBOT_NET_VENV:-$HOME/.local/share/obsbot-net/driver-obsbot-venv}/bin/python" -m driver_obsbot.net.cli "$@"

@@ -17,7 +17,15 @@ What it models, from the real camera's measured behaviour (DATASHEET.md, docs/Lo
   as the real control plane does (obsbot-agent's ``at_limit`` relies on it);
 - one device shared by every object opened on the same ``device_path``: control is shared, the
   stream is exclusive (a second ``open()`` raises the real driver's RuntimeError);
-- a synthetic scene that shifts with pan / tilt and magnifies with zoom, so tests can see a move.
+- a synthetic scene that shifts with pan / tilt and magnifies with zoom, so tests can see a move;
+- every V4L2 control of the Tiny 4K (controls.py): ``conf_get`` / ``conf_set`` answer as the UVC
+  device does (clamp, step, menu holes, inactive under an automatic master), and values persist on
+  the device across objects and opens, as the camera's firmware keeps them.
+
+WHY the PTZ, image-control and conf methods are the real driver's own functions, borrowed below
+rather than rewritten (driver_obsbot, 2026-12-10): the twin then differs from the real camera ONLY
+behind the ioctl (controls.TwinControlPlane), so sign conventions, clamping, the mount, image
+controls and config cannot drift between the two backends.
 
 It needs numpy (the frames); nothing else.
 """
@@ -29,8 +37,13 @@ import time
 from dataclasses import dataclass, field
 from typing import Any
 
+from collections.abc import Mapping
+
+from .camera import DEFAULT_WARMUP_FRAMES, NEUTRAL_IMAGE_CONTROLS, ObsbotPtzCamera, check_control_names
+from .controls import TwinControlPlane, initial_values
+from .models import OBSBOT, PtzModel
 from .mount import IDENTITY, CameraMount
-from .types import CameraFrame, CameraObservation, PtzLimits, PtzState
+from .types import CameraFrame, CameraObservation, ImageControls, PixelFormat, PtzLimits, PtzState
 
 TWIN_DEVICE = "twin:obsbot"
 LIMITS = PtzLimits(pan_min_deg=-130.0, pan_max_deg=130.0, pan_step_deg=1.0,
@@ -49,6 +62,11 @@ class _Device:
     last: float = field(default_factory=time.monotonic)
     streamer: int | None = None  # id() of the object holding the stream
     lock: threading.Lock = field(default_factory=threading.Lock)
+    #: Every non-PTZ V4L2 control's value (controls.py), the camera's "firmware".
+    values: dict[str, int] = field(default_factory=initial_values)
+
+    def advance_now(self) -> None:
+        self.advance(time.monotonic())
 
     def advance(self, now: float) -> None:
         dt, self.last = max(0.0, now - self.last), now
@@ -77,18 +95,42 @@ def reset_twins() -> None:
 
 
 class ObsbotPtzCameraTwin:
+    """The OBSBOT with no OBSBOT: :class:`ObsbotPtzCamera`'s constructor, methods and errors.
+
+    Differences, all deliberate: ``mount="auto"`` is the identity mount (the twin never reads this
+    machine's mounts.json); ``warmup_frames`` is accepted and not spent (the synthetic stream has
+    no stale buffers); ``initial_pose`` (twin only) places the gimbal at first open.
+    """
+
     def __init__(self, device_path: str | None = None, *, width: int = 1920, height: int = 1080,
-                 pixel_format: str = "MJPG", rate_hz: float = 30.0, image_controls: Any = None,
-                 warmup_frames: int = 0, mount: CameraMount | None | str = "auto",
+                 pixel_format: PixelFormat = "MJPG", rate_hz: float = 30.0,
+                 image_controls: ImageControls | None = NEUTRAL_IMAGE_CONTROLS,
+                 warmup_frames: int = DEFAULT_WARMUP_FRAMES, mount: CameraMount | None | str = "auto",
+                 controls: Mapping[str, int] | None = None,
                  initial_pose: PtzState | None = None):
+        # The real driver's argument checks, word for word (camera.py).
+        if width <= 0 or height <= 0:
+            raise ValueError(f"width and height must be > 0, got {width}x{height}")
+        if rate_hz <= 0:
+            raise ValueError(f"rate_hz must be > 0, got {rate_hz}")
+        if warmup_frames < 0:
+            raise ValueError(f"warmup_frames must be >= 0, got {warmup_frames}")
+        if isinstance(mount, str) and mount != "auto":
+            raise ValueError(f'mount must be "auto", None or a CameraMount, got {mount!r}')
+        if not isinstance(mount, (str, CameraMount)) and mount is not None:
+            raise TypeError(f'mount must be "auto", None or a CameraMount, got {mount!r}')
         self.requested_device_path = device_path
         self.width, self.height = int(width), int(height)
-        self.pixel_format = pixel_format
+        self.pixel_format: PixelFormat = pixel_format
         self.rate_hz = float(rate_hz)
         self.image_controls = image_controls
+        self.warmup_frames = int(warmup_frames)
+        self.controls: dict[str, int] = check_control_names(controls)
         self.device_path: str | None = None
+        self._auto_mount = False
         self._mount = mount if isinstance(mount, CameraMount) else IDENTITY
-        self._controls_open = False
+        self._model: PtzModel = OBSBOT
+        self._controls: TwinControlPlane | None = None
         self._streaming = False
         self._next_frame = 0.0
         self._initial_pose = initial_pose
@@ -109,10 +151,12 @@ class ObsbotPtzCameraTwin:
         return twin_device(self.device_path or TWIN_DEVICE)
 
     def open_controls(self) -> None:
-        if self._controls_open:
+        if self._controls is not None:
             return
         self.device_path = self.requested_device_path or TWIN_DEVICE
-        self._controls_open = True
+        self._controls = TwinControlPlane(self.device_path, self._device(),
+                                          pan_sign=self._model.pan_sign, tilt_sign=self._model.tilt_sign)
+        self._controls.open()
         if self._initial_pose is not None:
             device = self._device()
             with device.lock:
@@ -121,16 +165,32 @@ class ObsbotPtzCameraTwin:
                 device.zoom = device.target[2] = float(self._initial_pose.zoom)
 
     def open(self) -> None:
+        """The real open's order: controls, image controls, configured controls, then the stream."""
+
         if self._streaming:
             return
         self.open_controls()
+        if self.image_controls is not None:
+            self.apply_image_controls(self.image_controls)
+        if self.controls:
+            try:
+                self.apply_controls(self.controls)
+            except Exception:
+                self._controls.close()
+                self._controls = None
+                raise
         device = self._device()
         with device.lock:
-            if device.streamer not in (None, id(self)):
-                raise RuntimeError(
-                    f"could not open {self.device_path} for capture. Another process may hold "
-                    "the streaming interface (twin)")
-            device.streamer = id(self)
+            held = device.streamer not in (None, id(self))
+            if not held:
+                device.streamer = id(self)
+        if held:
+            # As the real open: a failed stream open closes this object's control plane too.
+            self._controls.close()
+            self._controls = None
+            raise RuntimeError(
+                f"could not open {self.device_path} for capture. Another process may hold "
+                "the streaming interface (twin)")
         self._streaming = True
 
     def close(self) -> None:
@@ -140,15 +200,37 @@ class ObsbotPtzCameraTwin:
                 if device.streamer == id(self):
                     device.streamer = None
         self._streaming = False
-        self._controls_open = False
+        if self._controls is not None:
+            self._controls.close()
+            self._controls = None
 
-    @property
-    def mount(self) -> CameraMount:
-        return self._mount
-
-    @property
-    def frame_size(self) -> tuple[int, int]:
-        return self._mount.view_size(self.width, self.height)
+    # ---- the real driver's code, above the ioctl ---------------------------------------------
+    # WHY borrowed by descriptor (the module docstring says why): one implementation, two devices.
+    model = ObsbotPtzCamera.__dict__["model"]
+    mount = ObsbotPtzCamera.__dict__["mount"]
+    frame_size = ObsbotPtzCamera.__dict__["frame_size"]
+    rotate_picture = ObsbotPtzCamera.__dict__["rotate_picture"]
+    control_plane = ObsbotPtzCamera.__dict__["control_plane"]
+    _require_controls = ObsbotPtzCamera.__dict__["_require_controls"]
+    limits = ObsbotPtzCamera.__dict__["limits"]
+    _device_limits = ObsbotPtzCamera.__dict__["_device_limits"]
+    ptz = ObsbotPtzCamera.__dict__["ptz"]
+    _device_ptz = ObsbotPtzCamera.__dict__["_device_ptz"]
+    move_to = ObsbotPtzCamera.__dict__["move_to"]
+    move_by = ObsbotPtzCamera.__dict__["move_by"]
+    center = ObsbotPtzCamera.__dict__["center"]
+    neutral_image_controls = ObsbotPtzCamera.__dict__["neutral_image_controls"]
+    _as_device_controls = ObsbotPtzCamera.__dict__["_as_device_controls"]
+    apply_image_controls = ObsbotPtzCamera.__dict__["apply_image_controls"]
+    read_image_controls = ObsbotPtzCamera.__dict__["read_image_controls"]
+    from_config = ObsbotPtzCamera.__dict__["from_config"]
+    conf_names = ObsbotPtzCamera.__dict__["conf_names"]
+    conf_describe = ObsbotPtzCamera.__dict__["conf_describe"]
+    conf_menu = ObsbotPtzCamera.__dict__["conf_menu"]
+    conf_get = ObsbotPtzCamera.__dict__["conf_get"]
+    conf_set = ObsbotPtzCamera.__dict__["conf_set"]
+    conf_table = ObsbotPtzCamera.__dict__["conf_table"]
+    apply_controls = ObsbotPtzCamera.__dict__["apply_controls"]
 
     # ---- capture -----------------------------------------------------------------------------
     def read(self, *, with_pose: bool = False) -> CameraFrame:
@@ -185,44 +267,3 @@ class ObsbotPtzCameraTwin:
                                      device_path=self.device_path)
         return CameraObservation(status="ok", frame=self.read(with_pose=with_pose),
                                  device_path=self.device_path)
-
-    # ---- PTZ ---------------------------------------------------------------------------------
-    def _require_controls(self) -> _Device:
-        if not self._controls_open:
-            raise RuntimeError("camera is not open; call open() or use it as a context manager")
-        return self._device()
-
-    @property
-    def limits(self) -> PtzLimits:
-        self._require_controls()
-        return LIMITS
-
-    @property
-    def ptz(self) -> PtzState:
-        device = self._require_controls()
-        with device.lock:
-            device.advance(time.monotonic())
-            return PtzState(pan_deg=device.target[0], tilt_deg=device.target[1],
-                            zoom=int(device.target[2]))
-
-    def move_to(self, *, pan_deg: float | None = None, tilt_deg: float | None = None,
-                zoom: int | None = None) -> PtzState:
-        device = self._require_controls()
-        with device.lock:
-            device.advance(time.monotonic())
-            pan = device.target[0] if pan_deg is None else float(pan_deg)
-            tilt = device.target[1] if tilt_deg is None else float(tilt_deg)
-            level = device.target[2] if zoom is None else float(zoom)
-            pan, tilt, level = LIMITS.clamp(pan, tilt, int(round(level)))
-            device.target = [float(round(pan)), float(2 * round(tilt / 2)), float(level)]
-            # The real control plane reads back the commanded value at once.
-            return PtzState(pan_deg=device.target[0], tilt_deg=device.target[1],
-                            zoom=int(device.target[2]))
-
-    def move_by(self, *, pan_deg: float = 0.0, tilt_deg: float = 0.0, zoom: int = 0) -> PtzState:
-        current = self.ptz
-        return self.move_to(pan_deg=current.pan_deg + pan_deg, tilt_deg=current.tilt_deg + tilt_deg,
-                            zoom=current.zoom + int(zoom))
-
-    def center(self) -> PtzState:
-        return self.move_to(pan_deg=0.0, tilt_deg=0.0, zoom=LIMITS.zoom_min)

@@ -1,15 +1,16 @@
-"""obsbot_net: the OBSBOT as an always-on dora-rs network device (the stdlib-only half).
+"""driver_obsbot.net (was bam_ws obsbot_net): the OBSBOT as an always-on dora-rs network device (the stdlib-only half).
 
 The base driver (:class:`driver_obsbot.ObsbotPtzCamera`) stays the only code that talks to the
 camera. Around it:
 
 - ``driver_obsbot.dora_node``: the dora node that owns the stream and the gimbal, publishes
   ``image`` / ``state`` / ``health`` and takes ``command`` (Linux, next to the camera).
-- this package, ``obsbot_net``, **standard library only** at import time (dora and pyarrow are
+- this package, ``driver_obsbot.net``, **standard library only** at import time (dora and pyarrow are
   imported inside the gateway's dora entry point), so it also runs on a machine with no camera and
-  no V4L2 (the Windows camera box: a sparse checkout of this folder, ``python -m obsbot_net``).
-  WHY its own top-level package and not ``driver_obsbot.net``: importing anything under
-  ``driver_obsbot`` runs that package's ``__init__``, which needs ``fcntl`` (Linux only).
+  no V4L2 (the Windows camera box: ``python -m driver_obsbot.net``, needing only
+  ``driver_obsbot/__init__.py`` and this folder). WHY that works here: ``driver_obsbot/__init__``
+  imports nothing until a name is used (PEP 562), so the ``fcntl`` the camera modules need is never
+  imported. In bam_ws this was a second top-level package (``obsbot_net``) for the same reason.
 
   - :mod:`.protocol`: the wire format, defined once.
   - :mod:`.gateway`: a normal dora node that serves a local socket to CLIs (WHY a gateway: dora

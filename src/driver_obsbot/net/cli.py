@@ -12,6 +12,7 @@ does: on bam-gpu against the unix socket, on the Windows box against its own gat
     obsbot-net zoom in|out|N
     obsbot-net center
     obsbot-net watch
+    obsbot-net conf list | get NAME | set NAME VALUE
 
 Conventions (obsbot-agent's): positive pan aims RIGHT, positive tilt aims UP, zoom 0 (widest) to
 100. Every command but ``status`` (without --json) and ``watch`` prints ONE JSON object with
@@ -219,6 +220,45 @@ def command_center(client: CameraClient, arguments) -> int:
     return _move(client, arguments, "center", "center")
 
 
+def command_conf(client: CameraClient, arguments) -> int:
+    """The camera's V4L2 controls by name, raw units. The camera accepts, clamps or refuses a value;
+    the result says what it holds afterwards (``value``) next to what was asked (``requested``)."""
+
+    action = arguments.action
+    if action in ("get", "set") and not arguments.name:
+        _print({"ok": False, "action": f"conf_{action}", "error": f"conf {action} needs a control NAME"})
+        return EXIT_REFUSED
+    fields: dict[str, Any] = {}
+    if action in ("get", "set"):
+        fields["control"] = arguments.name
+    if action == "set":
+        try:
+            fields["value"] = int(arguments.value)
+        except (TypeError, ValueError):
+            _print({"ok": False, "action": "conf_set", "error": "conf set needs NAME and an integer VALUE"})
+            return EXIT_REFUSED
+    reply = client.request(f"conf_{action}", timeout=arguments.timeout, reason=arguments.reason, **fields)
+    if reply is None:
+        _print({"ok": False, "action": f"conf_{action}", "error": f"no reply within {arguments.timeout:g} s"})
+        return EXIT_NO_LINK
+    result: dict[str, Any] = {"ok": reply.accepted, "action": f"conf_{action}"}
+    if not reply.accepted:
+        result.update(error=f"refused: {reply.reason}", control=reply.control)
+        _print(result)
+        return EXIT_REFUSED
+    if action == "list":
+        result["controls"] = reply.controls
+    else:
+        result.update(control=reply.control, value=reply.value)
+        if action == "set":
+            result["requested"] = fields["value"]
+            result["moves_seq"] = reply.moves_seq
+        if reply.reason:
+            result["note"] = reply.reason
+    _print(result)
+    return EXIT_OK
+
+
 def command_watch(client: CameraClient, arguments) -> int:
     """Print one line per state / health until Ctrl+C. Read-only: sends nothing."""
 
@@ -282,6 +322,13 @@ def build_parser() -> argparse.ArgumentParser:
     center = sub.add_parser("center", help="pan 0, tilt 0, widest zoom")
     move_options(center)
     center.set_defaults(handler=command_center)
+
+    conf = sub.add_parser("conf", help="the V4L2 controls by name (raw units): list, get NAME, set NAME VALUE")
+    conf.add_argument("action", choices=("list", "get", "set"))
+    conf.add_argument("name", nargs="?", default=None)
+    conf.add_argument("value", nargs="?", default=None)
+    conf.add_argument("--reason", default=None, help="why (logged when the write moves the gimbal)")
+    conf.set_defaults(handler=command_conf)
 
     watch = sub.add_parser("watch", help="print state and health as they arrive")
     watch.set_defaults(handler=command_watch)

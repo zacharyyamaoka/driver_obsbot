@@ -1,8 +1,9 @@
 #!/bin/sh
 # dora spawns this as obsbot_node. WHY a wrapper: dora 0.5.0 resolves a node's `path` through
 # symlinks, and a venv's bin/python is a symlink to uv's base interpreter, so dora would start Python
-# OUTSIDE the venv (no dora-rs, no cv2). exec keeps it one process: a dora stop or a kill reaches
+# OUTSIDE the venv (no dora-rs, no cv2). # WHY driver-obsbot-venv: dora/setup_venv.sh says why (the live service keeps bam_ws's venv).
+exec keeps it one process: a dora stop or a kill reaches
 # the Python that holds the camera's stream, never an orphan that keeps it.
-# The venv is dora/setup_venv.sh's (~/.local/share/obsbot-net/venv): its own, so a `uv sync` in the
+# The venv is dora/setup_venv.sh's (~/.local/share/obsbot-net/driver-obsbot-venv): its own, so a `uv sync` in the
 # package's dev .venv can never take dora-rs away from a running service.
-exec "${OBSBOT_NET_VENV:-$HOME/.local/share/obsbot-net/venv}/bin/python" -m driver_obsbot.dora_node "$@"
+exec "${OBSBOT_NET_VENV:-$HOME/.local/share/obsbot-net/driver-obsbot-venv}/bin/python" -m driver_obsbot.dora_node "$@"
