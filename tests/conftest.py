@@ -34,7 +34,10 @@ HARDWARE_MODULES = {
 }
 #: Single tests elsewhere that touch the real device.
 HARDWARE_TEST_PREFIXES = ("test_real_",)
-HARDWARE_TESTS: set[str] = set()
+HARDWARE_TESTS: set[str] = {
+    # reads the real /sys and the attached camera's control plane (test_diagnostics.py, lifted from bam_ws)
+    "test_diagnose_on_the_attached_camera_emits_valid_records",
+}
 
 
 def pytest_collection_modifyitems(config, items):

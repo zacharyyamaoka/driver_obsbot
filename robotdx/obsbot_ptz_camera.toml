@@ -1,0 +1,37 @@
+# IO diagnostics plugin: the OBSBOT driver's own diagnostics (OBSBOT PTZ webcams, USB 3564:*), run from the driver
+# package /home/bam/driver_obsbot (was: bam_ws src/core/mdp/agent/sensors/obsbot_ptz_camera).
+# Boundary: docs/build-plan-v1.md "Plugin boundary". The host appends one verb to `command`:
+#   describe | diagnose --device <id> | act --device <id> --action <name> [--confirm <token>] [--dry-run]
+# and reads diagnostics-record/0 JSON lines (contract/record.py) from stdout.
+# Run by hand (sysfs, /proc and the V4L2 control plane's read ioctls; never the stream, never the gimbal):
+#   uv run --project /home/bam/driver_obsbot python -m driver_obsbot.diagnostics diagnose
+
+# WHY the same name as before: the plugin's rows, owner and history stay continuous; only the package moved.
+name = "obsbot_ptz_camera"
+description = "OBSBOT PTZ cameras: identity, USB link, image controls, pan/tilt/zoom in degrees, who holds the stream"
+
+# WHY enabled: plug the camera in and see it, and open the standard V4L2 window from its row (Zach, 2026-11-12 and
+# 2026-12-10). A diagnose reads sysfs, /proc and the control plane's QUERYCTRL / G_CTRL / QUERYMENU only: control
+# ioctls are shared with whatever streams. open_console (qv4l2, else guvcview) is an `act` the host runs only for a
+# person, with --confirm, behind the host's camera_free gate; the plugin also refuses BusyHeldBy on its own.
+enabled = true
+
+# WHY no `exclusive` group: the camera is not on the rack bus and takes no bus lock, and the kernel arbitrates its
+# control ioctls.
+# WHY uv run in the driver's own project: the plugin imports the package's stdlib core only.
+command = [
+  "uv", "run", "--quiet",
+  "--project", "/home/bam/driver_obsbot",
+  "python", "-m", "driver_obsbot.diagnostics",
+]
+cwd = "/home/bam/driver_obsbot"
+
+# Seconds per diagnose call: uv start + sysfs + about 50 control reads + one /proc walk (0.8 s measured on
+# 2026-11-13 with the camera streaming, bam_ws copy of the same code).
+timeout_s = 20
+# Seconds per act call. open_console only spawns the window detached and returns.
+act_timeout_s = 60
+# Must equal driver_obsbot.diagnostics.DIAGNOSE_PERIOD_S.
+period_s = 30
+
+# No `matches` here on purpose: the host takes them from the plugin's own `describe` (usb:3564:*).
