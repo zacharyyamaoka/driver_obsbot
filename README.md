@@ -8,7 +8,7 @@ below verbatim (pymdownx.snippets), so they are written once. Headings are the p
 <!-- --8<-- [start:overview] -->
 **OBSBOT PTZ webcam driver: V4L2 controls and frames in, the same API on the real camera and its twin**
 
-The OBSBOT Tiny 4K's real driver and its **firmware twin** behind one API: a generic conf_get/conf_set over the V4L2 controls that the twin accepts, rejects, clamps and quantises as the camera's firmware does (a pure `step` over frozen data; the physics under it is robot_models' models: a `PinholeCameraModel`, a `Scene`, a `JointModel` per gimbal axis), robot_models' CAMERA_RGB part outside (`ObsbotPart`), robot_msgs messages in and out, transport-agnostic discovery, its own RobotDx plugin, and the dora-rs wrapper (service, protocol obsbot-net/1, gateway, CLI, status) around it.
+The OBSBOT Tiny 4K's real driver and its **firmware twin** behind one API: a generic conf_get/conf_set over the V4L2 controls that the twin accepts, rejects, clamps and quantises as the camera's firmware does (a pure `step` over frozen data; the physics under it is robot_models' models, reached only through robot_models' inner contracts: each gimbal axis's `JointModel` behind `JOINT_MODEL`, the `PinholeCameraModel` and its `Scene` behind `CAMERA_MODEL`), robot_models' CAMERA_RGB part outside (`ObsbotPart`), robot_msgs messages in and out, transport-agnostic discovery, its own RobotDx plugin, and the dora-rs wrapper (service, protocol obsbot-net/1, gateway, CLI, status) around it.
 
 📖 **[Docs](https://zacharyyamaoka.github.io/driver_obsbot/)** · [Gallery](https://zacharyyamaoka.github.io/driver_obsbot/gallery/) · [Contract](https://zacharyyamaoka.github.io/driver_obsbot/explanation/contract/) · [Decisions](https://zacharyyamaoka.github.io/driver_obsbot/peps/)
 <!-- --8<-- [end:overview] -->
@@ -106,6 +106,7 @@ Each rung's oracle is never this package's own code. Zach (2026-12-10): "Vendors
 | **D0** vendor only | the camera answers the vendor stack with no line of this package: list, read, write + restore a control, one frame | `v4l2-ctl`, OpenCV's V4L2 backend | [`examples/00_vendor_only.py`](examples/00_vendor_only.py) | written, not run on hardware |
 | **D1** our driver | robot_msgs <-> vendor types and back (`CameraSettings` <-> controls, `Image` <-> `CameraFrame`; robot_models `camera/rgb`), and the real driver reads exactly what the vendor tool reads, every control | robot_msgs' unit rules; `v4l2-ctl --list-ctrls`, rows matched by V4L2 id | `msgs.py`, `vendor_tool.py`; `tests/test_msgs.py`, `tests/test_vendor_parity.py::test_real_driver_reads_match_v4l2_ctl` | types: green; real parity: written, gated on `DRIVER_OBSBOT_REAL=1`, not run |
 | **D2** firmware twin | a recorded real session replays on the firmware twin with every accept / reject / clamp identical (physics not compared); robot_models' CAMERA_RGB conformance passes on the twin's part | the recording; robot_models' shared driver rulers (`DriverRulers`) | `replay.py`, `spec.py`, `tools/record_session.py`, `tests/test_driver_rulers.py`, `tests/test_replay.py` | green on what is recorded: the one real recording (8 requested gimbal moves, 2026-11-15, `docs/evidence/`) replays identically, accept-as-is only; the rulers' conformance (15 checks, 2 n/a), doctored-recording and ignoring-firmware mutants all pass; **no conf session recorded yet** (clamps, holes, inactive), so the control rules are proven against `controls.TINY_4K`, not a recording; physics plugs re-run on robot_models 0.7.1 (a9261c6): the default picture follows the gimbal (`tests/test_physics_plugs.py`, centre pixel vs the lens geometry at 4 pan/tilt poses), and a turned frame now costs about what a home frame does: 1920x1080 ~60 ms (was ~150 ms on 0.7.0), 1280x720 ~26 ms, so the twin keeps 30 fps up to 720p but not at full HD ([frame time](#the-twins-frame-time)) |
+| **D2i** inner seams | the twin reaches its physics only through robot_models' inner contracts (robot_models PEP 0011): each gimbal axis is a `JOINT_MODEL` part (the firmware's torque in as effort, `JointState` out), the optics a `CAMERA_MODEL` part (`CameraCommand` in, `RgbdFrame` out); both pass robot_models' conformance suite as the twin builds them, a model made to ignore its commands is held red, and a model built outside the twin is switched in at the seam | robot_models' shared driver rulers (`test_inner_model_conformance`, `test_an_inner_model_that_ignores_commands_fails_conformance`) | `firmware_twin.py` (`axis_part`, `optics_part`, `_Device.gimbal_axes` / `render`), `spec.py` (`SPEC.inner`, `GIMBAL_SPEC`), `tests/test_inner_seams.py`, `tests/test_driver_rulers.py` | green on robot_models 0.8.0 (3f119ae), 2026-12-10: CAMERA_MODEL and JOINT_MODEL 14 checks pass each, 3 n/a each (camera_info, identify, zero offset); both ignoring-model mutants fail conformance as they must; frame time kept (within 0-11 % of the pre-seam render, read in turn, [frame time](#the-twins-frame-time)) |
 | **D3** like_keras component | the part, wrapped by like_keras, reads a frame on its `read` port and takes a setting on its `configure` port, alone and wired in a Deployment | like_keras' own `part_component` (its CAMERA_RGB class) | [`examples/plot_02_like_keras_component.py`](examples/plot_02_like_keras_component.py), `tests/test_d3_like_keras.py` | green on the firmware twin (2026-12-10, like_keras c0a75ad): a 320x180 bgr8 frame read, manual exposure set through `configure` and read back on `settings`; not run on the real camera; robotparts PEP 0010's full gate list not run |
 | **D4** RobotDx | plug it in and every tab fills: State, Config, Log, Utilities (+ Command) | io-diagnostics' contract (`contract/record.py`) | `diagnostics.py`; `tests/test_diagnostics.py::test_d4_the_robotdx_page_fills_from_the_firmware_twin` | on fixtures + the firmware twin's control plane: State, Config, Utilities green; Log = its events; Command tab not built; io-diagnostics plugins.d runs it since ba04407 (not seen live: the camera is on the arm mini PC) |
 
@@ -149,12 +150,29 @@ Zach (2026-12-10): "each thing will have a state, and configuration, and logs an
 
 ## One API, two backends
 
+The layers, outside in. The driver above the firmware twin never sees a model; the model never sees the twin's
+firmware. Zach (2026-12-10): "just like there is the contract between the outside world and the model there is a
+contract between the driver and the physics model. That allows us to just switch in and out the model and the driver
+doesn't care".
+
+```mermaid
+flowchart TB
+  user([your code / like_keras / RobotDx]) --> outer{{"OUTSIDE contract: robot_models CAMERA_RGB<br/>ObsbotPart: read() Image, configure(CameraSettings)"}}
+  outer --> driver["driver: ObsbotPtzCamera API<br/>(PTZ, conf_*, image controls; V4l2ControlPlane)"]
+  driver -- real --> device[(OBSBOT Tiny 4K<br/>uvcvideo ioctl, /dev/videoN)]
+  driver -- twin --> firmware["firmware twin: a copy of the device's software<br/>pure step over the control table; gimbal slew + position loop;<br/>digital zoom; auto exposure; float -> BGR read-out"]
+  firmware --> joint{{"INNER contract: JOINT_MODEL (x2: pan, tilt)<br/>command JointCommand effort -> read JointState"}}
+  firmware --> optics{{"INNER contract: CAMERA_MODEL<br/>command CameraCommand(exposure, pose) -> read RgbdFrame;<br/>configure CameraInfo (the zoomed optics)"}}
+  joint --> jointmodel["physics model: RigidJointModel (default),<br/>a servo rung, a MujocoJointModel"]
+  optics --> cameramodel["physics model: PinholeCameraModel + Scene<br/>(IdealScene default, MujocoScene)"]
+```
+
 | | real `ObsbotPtzCamera` | firmware twin `FirmwareTwin` |
 |---|---|---|
 | device | `/dev/videoN`, found by USB vendor | `twin:<name>`, one simulated device per name |
 | control plane | `V4l2ControlPlane` (ioctl) | `TwinControlPlane`: the **same class** with only `_ioctl`/`open`/`close` replaced; each ioctl is decoded into a frozen command and answered by the pure `firmware_twin.step` from `controls.TINY_4K` |
 | PTZ, image controls, `conf_*`, `apply_controls`, `from_config` | camera.py | the same functions, borrowed (decision 0002) |
-| frames | OpenCV, MJPG/YUYV | robot_models' `PinholeCameraModel.render` of the plugged `Scene` from the gimbal's pose, through the firmware's digital zoom and exposure; the gimbal's axes are robot_models `JointModel`s driven by the firmware's slewing (120 deg/s) position loop |
+| frames | OpenCV, MJPG/YUYV | through `CAMERA_MODEL`: the firmware commands its exposure and the gimbal's pose, the part renders the plugged `Scene` through the plugged `PinholeCameraModel` (the digital zoom configured in as optics), and the firmware quantises the float frame to BGR bytes; the gimbal's axes are `JOINT_MODEL` parts over robot_models `JointModel`s, ticked every 1 ms by the firmware's slewing (120 deg/s) position loop and read back as `JointState`s |
 
 `conf_set(name, value)` takes raw V4L2 units (`v4l2-ctl` units: pan/tilt in device arc-seconds, sign as the
 device has it) and returns what the device holds afterwards. On both backends:
@@ -185,7 +203,27 @@ rule where that fixture showed it active. One run settles all of them: the real 
 
 ### The twin's frame time
 
-One `FirmwareTwin.read()`, median of 15, CPU ms (`time.thread_time`) / wall ms, measured 2026-12-10 with
+**Through the inner seams (robot_models 0.8.0 @ 3f119ae, 2026-12-10).** One `FirmwareTwin.read()` (`twin`: the gimbal
+loop through `JOINT_MODEL`, the frame through `CAMERA_MODEL`) against the pre-seam frame (`direct`: the lens's
+`render` called directly, float64 quantised, as 367fba1 did), read in turn in one process so load falls on both alike;
+median of 31, CPU ms / wall ms, device-free sandbox, load average 50.5 -> 49.2:
+
+| size | pose | twin (through the seams) | direct (pre-seam) |
+|---|---|---|---|
+| 640x360 | home | 3.49 / 3.49 | 3.48 / 3.48 |
+| 640x360 | panned | 3.78 / 3.78 | 3.51 / 3.52 |
+| 1280x720 | home | 15.59 / 15.59 | 14.57 / 14.58 |
+| 1280x720 | panned | 17.21 / 17.22 | 16.20 / 16.20 |
+| 1920x1080 | home | 42.97 / 43.13 | 38.69 / 38.84 |
+| 1920x1080 | panned | 47.52 / 47.52 | 46.54 / 46.54 |
+
+The seam costs 0-11 % of a frame: the part's float32 copy of colour and depth, less the read-out that now quantises in
+float32 and flips the bytes after (`firmware_twin.bgr_bytes`). The same tool on the pre-seam tree (367fba1, robot_models
+0.7.1) at load 28.6 gave 6.0 / 7.1, 19.8 / 20.9 and 39.8 / 44.8 ms CPU. The gimbal's loop is ~3.7 us CPU a 1 ms tick
+for both axes while moving (a 30 fps frame: ~33 ticks, ~0.12 ms); a settled gimbal stops ticking at its fixed point,
+so a one-hour idle gap with a 31.6 deg move in it costs 1.2 ms on the next frame.
+
+Earlier, before the seams: one `FirmwareTwin.read()`, median of 15, CPU ms (`time.thread_time`) / wall ms, measured 2026-12-10 with
 `tools/bench_twin_frame.py` in the device-free sandbox, CPU only, the two versions run back to back at load average
 ~52 (the machine shared with ~50 agent processes). Panned = pan 30 deg, tilt 15 deg.
 

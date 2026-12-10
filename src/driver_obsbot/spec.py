@@ -10,20 +10,31 @@ session replayed identically, a doctored recording held red, and a twin whose fi
 WHY this driver's own replay (``replay=``) and not robot_models' outside-level one: the OBSBOT's recordings are at the
 V4L2 control level (``replay.Exchange``: each conf_set's clamp, step, menu hole, inactive refusal; the service's move
 log), which is where the device's answers are; robot_models' format records ``configure`` on the outside.
+
+The INNER seams (robot_models PEP 0011; Zach, 2026-12-10: "there is a contract between the driver and the physics model.
+That allows us to just switch in and out the model and the driver doesn't care"): ``SPEC.inner`` is the optics behind
+``CAMERA_MODEL`` as the twin builds them, and :data:`GIMBAL_SPEC` (the same driver, its other seam) one gimbal axis
+behind ``JOINT_MODEL``. WHY two specs: a ``DriverSpec`` names one inner seam, and the OBSBOT's twin pushes on two.
 """
 
 from __future__ import annotations
 
+import dataclasses
 import itertools
 from pathlib import Path
 from typing import Any
 
 from robot_models.interfaces import CAMERA_RGB
+from robot_models.interfaces.camera_model import CAMERA_MODEL
 from robot_models.interfaces.driver_spec import DriverSpec
+from robot_models.interfaces.joint_model import JOINT_MODEL
+from robot_models.joint_model import RigidJointModel
+from robot_models.sensors.camera_model import IdealScene
 from robot_msgs.sensor import CameraSettings
 
 from .config import ObsbotConfig
-from .firmware_twin import ControlValue, FirmwareState, SetControl, step, twin_device
+from .firmware_twin import ControlValue, FirmwareState, SetControl, axis_part, optics_part, step, twin_device
+from .optics import pinhole_model
 from .part import ObsbotPart
 from .replay import doctored, read_recording, replay_on_firmware_twin
 
@@ -81,6 +92,19 @@ def ignore_firmware_writes(part: ObsbotPart) -> None:
         device.firmware_step = ignoring_writes
 
 
+def twin_optics_part() -> Any:
+    """The twin's default optics behind ``CAMERA_MODEL``, as a fresh simulated device builds them: the family's
+    measured lens at the rulers' small stream size, looking at the default ``IdealScene``."""
+
+    return optics_part(pinhole_model(64, 36), IdealScene())
+
+
+def twin_gimbal_axis_part() -> Any:
+    """The twin's default pan axis behind ``JOINT_MODEL``, as a fresh simulated device builds it."""
+
+    return axis_part(RigidJointModel(), "pan")
+
+
 SPEC = DriverSpec(
     name="driver_obsbot",
     contract=CAMERA_RGB,
@@ -94,7 +118,17 @@ SPEC = DriverSpec(
     # the camera's default aperture-priority auto exposure. Manual exposure at 20 ms (200 counts) is held as is.
     change=CameraSettings(auto_exposure=False, exposure_time=0.02),
     notes={"replay": "V4L2-level recordings (replay.Exchange) and the obsbot-net move log, docs/evidence/"},
+    inner=twin_optics_part,
+    inner_contract=CAMERA_MODEL,
+    # WHY this refusal: CameraInfo is changed as a whole value, so the suite cannot derive one; the pinhole model renders
+    # plumb_bob distortion only, and an equidistant (fisheye) lens is optics it must refuse, changing nothing.
+    inner_refused=dataclasses.replace(pinhole_model(64, 36).camera_info(frame_id="obsbot_optical"),
+                                      distortion_model="equidistant"),
 )
 
-__all__ = ["EVIDENCE", "SESSION_GLOB", "SPEC", "ignore_firmware_writes", "ignoring_writes", "real_part",
-           "replay_doctored", "replay_recording", "twin_part"]
+#: The same driver as its gimbal's seam sees it: one axis behind JOINT_MODEL (tests/test_inner_seams.py runs its rulers).
+GIMBAL_SPEC = dataclasses.replace(SPEC, name="driver_obsbot gimbal", inner=twin_gimbal_axis_part,
+                                  inner_contract=JOINT_MODEL, inner_change=None, inner_refused=None)
+
+__all__ = ["EVIDENCE", "GIMBAL_SPEC", "SESSION_GLOB", "SPEC", "ignore_firmware_writes", "ignoring_writes", "real_part",
+           "replay_doctored", "replay_recording", "twin_gimbal_axis_part", "twin_optics_part", "twin_part"]

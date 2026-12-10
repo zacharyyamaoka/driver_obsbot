@@ -8,7 +8,7 @@ date: 2026-12-10
 decided_by: Zach (the names, the plug's owner, functional style); agent (driver_obsbot lane) the shape
 supersedes:
 superseded_by:
-related: ["[[0002-the-twin-is-the-real-driver-with-only|0002]]", "[[Decisions/robotparts/0008-part-model-driver|robotparts 0008]]", "[[Decisions/robot_models/0008-a-twin-copies-software-a-model-approximates-physics|robot_models 0008]]"]
+related: ["[[0002-the-twin-is-the-real-driver-with-only|0002]]", "[[Decisions/robotparts/0008-part-model-driver|robotparts 0008]]", "[[Decisions/robot_models/0008-a-twin-copies-software-a-model-approximates-physics|robot_models 0008]]", "[[Decisions/robot_models/0011-the-inner-seam-between-a-firmware-twin-and|robot_models 0011]]"]
 tags: [decision]
 ---
 
@@ -87,3 +87,33 @@ so the plug is theirs and the word "plant" goes:
   twin frame (`tools/bench_twin_frame.py`, CPU ms, load ~52) is now 7 / 8 ms at 640x360 home / panned, 23 / 26 ms at
   1280x720 and 54 / 60 ms at 1920x1080. The twin keeps 30 fps up to 720p, not at full HD; at 1080p ~28 ms is the
   render and ~19 ms this twin's float -> BGR bytes (`render_pixels`). Full table: README, "The twin's frame time".
+
+## Amendment 2026-12-10 (later): the plugs are reached through inner contracts (robot_models PEP 0011)
+
+Zach, 2026-12-10: "can you please show be the interface between the firmware twin and the robot models? I feel that is
+basically should just be standard robot_msgs and like another control. just like there is the contract between the
+outside world and the model there is a contract between the driver and the physics model. That allows us to just
+switch in and out the model and the driver doesn't care". robot_models 0.8.0 (3f119ae) made that seam two robot_msgs
+`Contract`s; the twin now holds its plugs only through them (driver_obsbot on robot_models 0.8.0, robot_msgs 0.32.0):
+
+- **Each gimbal axis is a `JOINT_MODEL` part** (`firmware_twin.axis_part` = `joint_model_part(joint, name="pan" |
+  "tilt")`; the plugs `GimbalJoints` / `set_gimbal_joints` are unchanged and also take a part built outside the twin,
+  used as is). The firmware's loop now runs in **fixed ticks of the part's `period_s`** (1 ms by default, a MuJoCo
+  joint's world timestep), each tick the slew plus one effort push per axis; time short of a tick waits for the next
+  frame. It was one step of whatever gap passed between two frames. Both axes must share one clock (one loop), else
+  `ValueError`. The pose is read back as robot_msgs `JointState`s once a frame (`_Device.pose`, `gimbal_state()`).
+  WHY the part's float fast path (`part.step`) inside the tick loop and not `command` + `read`: the same tick without
+  two messages (~8.5 us each, robot_models' bench), the path PEP 0011 names for twin loops. A gimbal at an exact fixed
+  point stops ticking early (not on a MuJoCo joint, whose ticks step the shared world).
+- **The optics are a `CAMERA_MODEL` part** (`firmware_twin.optics_part` = `camera_model_part(optics, scene,
+  name="obsbot")`; `set_model` / `set_scene` unchanged). Each frame the firmware commands a `CameraCommand` (the
+  exposure `sensor_settings` picks, the gimbal's optical-frame pose) and reads an `RgbdFrame`; the digital zoom reaches
+  the model as new optics (`configure(CameraInfo)`, only when the zoomed lens changes); the firmware quantises the
+  32FC3 colour to BGR bytes in float32 (`bgr_bytes`), which reads robot_models' ramp back byte for byte.
+- **Both seams are declared to robot_models' rulers:** `SPEC.inner` (CAMERA_MODEL, with a named refusal: an
+  equidistant lens) and `GIMBAL_SPEC` (the same driver, `inner` = one axis on JOINT_MODEL), because a `DriverSpec`
+  names one inner seam and this twin pushes on two. Conformance and the ignoring-model mutants are green on both.
+- Lost and said: the auto-exposure stand-in still reads the plugged optics' `exposure_response` (physics knowledge the
+  firmware would measure from the picture on a real camera); a frame costs 0-11 % more than the pre-seam render
+  (README, "The twin's frame time"); a gimbal whose model keeps moving at rest (gravity, an oscillating rung) ticks
+  every 1 ms of an idle gap on the next frame.

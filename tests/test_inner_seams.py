@@ -105,7 +105,8 @@ def test_axes_on_different_clocks_are_refused():
 
 # ---- the optics: CAMERA_MODEL --------------------------------------------------------------------------------------
 def test_each_frame_is_the_camera_model_parts_frame_through_the_firmware():
-    """The bytes the twin sends are the part's linear RGB float frame, flipped to BGR and quantised (round half up)."""
+    """The bytes the twin sends are the part's linear RGB float frame, flipped to BGR and quantised (round half up, in
+    the frame's float32)."""
 
     camera = _twin("twin:frame")
     try:
@@ -116,7 +117,7 @@ def test_each_frame_is_the_camera_model_parts_frame_through_the_firmware():
         camera.close()
     assert isinstance(part, CameraModelPart) and isinstance(frame, RgbdFrame)
     assert frame.color.encoding == "32FC3" and frame.depth.encoding == "32FC1"
-    expected = numpy.floor(numpy.asarray(frame.color.data, dtype=numpy.float64)[..., ::-1] * 255.0 + 0.5)
+    expected = numpy.floor(frame.color.data[..., ::-1] * numpy.float32(255.0) + numpy.float32(0.5))
     assert numpy.array_equal(sent, expected.astype(numpy.uint8))
 
 
@@ -133,7 +134,7 @@ def test_the_digital_zoom_configures_the_parts_optics():
         camera.close()
     wanted = zoomed(pinhole_model(64, 36), 50)
     assert (optics.width, optics.height) == (64, 36)
-    assert optics.k[0] == pytest.approx(wanted.fx) and optics.k[4] == pytest.approx(wanted.fy)
+    assert optics.k[0][0] == pytest.approx(wanted.fx) and optics.k[1][1] == pytest.approx(wanted.fy)
 
 
 def test_the_exposure_the_firmware_picks_is_the_command_the_model_gets():

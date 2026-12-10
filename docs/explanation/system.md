@@ -13,6 +13,9 @@ flowchart LR
   cam --> frames([CameraFrame])
   cam --> service[CameraService] --> node[dora obsbot_node] --> gw[obsbot_gateway] --> cli([obsbot-net CLI, LAN])
   part[(robotparts part.py: driver_config)] -.-> cfg
+  table -- "JOINT_MODEL x2 (pan, tilt)" --> joints[(robot_models JointModel)]
+  table -- "CAMERA_MODEL" --> optics[(robot_models PinholeCameraModel + Scene)]
+  optics --> frames
 ```
 <!-- --8<-- [end:diagram] -->
 
