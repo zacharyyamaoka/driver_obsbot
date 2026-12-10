@@ -11,12 +11,12 @@ bam_ws was not edited. The live `obsbot-dataflow.service`, its dataflow, gateway
 | bam_ws source (under `src/core/mdp/agent/sensors/obsbot_ptz_camera/`) | last commit touching it | here | change |
 |---|---|---|---|
 | `src/obsbot_ptz_camera/camera.py` | `3fe5ab651` | `src/driver_obsbot/camera.py` | + controls= argument, conf_* methods, apply_controls, from_config (applied in open()) |
-| `src/obsbot_ptz_camera/twin.py` | `5df04888d` | `src/driver_obsbot/firmware_twin.py` (`twin.py` is now an alias module) | reworked: the real driver's methods borrowed, TwinControlPlane; constructor = the real one's (decision 0002); then a pure `step` core and the plant plug (decision 0003) |
+| `src/obsbot_ptz_camera/twin.py` | `5df04888d` | `src/driver_obsbot/firmware_twin.py` (`twin.py` is now an alias module) | reworked: the real driver's methods borrowed, TwinControlPlane; constructor = the real one's (decision 0002); then a pure `step` core and the plant plug (decision 0003), since replaced by robot_models' models: `model=` / `scene=` / gimbal `JointModel`s (0003's amendment; `plant.py` is gone) |
 | `src/obsbot_ptz_camera/diagnostics.py` | `384c8f65f` | `src/driver_obsbot/diagnostics.py` | lifted in pass 2: module paths; `open_console` starts qv4l2 / guvcview instead of obsbot-viewer (which stayed); `describe(env)`; driver_version `driver_obsbot` |
 | `tests/test_diagnostics.py` | `384c8f65f` | `tests/test_diagnostics.py` | module paths; open_console argv / title / ToolMissing now name qv4l2 / guvcview; the declaration test reads `robotdx/obsbot_ptz_camera.toml` (and checks the live one's name and period); + the D4 test and a guvcview fallback test |
 | `src/obsbot_ptz_camera/v4l2.py` | `3119531cd` | `src/driver_obsbot/v4l2.py` | the 4 fcntl.ioctl calls go through one _ioctl seam (behaviour unchanged) |
 | `src/obsbot_ptz_camera/types.py` | `3fe5ab651` | `src/driver_obsbot/types.py` | renamed only |
-| `src/obsbot_ptz_camera/models.py` | `3fe5ab651` | `src/driver_obsbot/models.py` | renamed only |
+| `src/obsbot_ptz_camera/models.py` | `3fe5ab651` | `src/driver_obsbot/families.py` (`models.py` is now an alias module) | renamed only at the lift; then `models` -> `families` (`41ce5a6`: "model" now means a physics model) |
 | `src/obsbot_ptz_camera/optics.py` | `3fe5ab651` | `src/driver_obsbot/optics.py` | renamed only |
 | `src/obsbot_ptz_camera/mount.py` | `af9be2c85` | `src/driver_obsbot/mount.py` | renamed only |
 | `src/obsbot_ptz_camera/dora_node.py` | `e466c1598` | `src/driver_obsbot/dora_node.py` | + conf_list / conf_get / conf_set on the control thread |
@@ -60,6 +60,20 @@ not installed).
 
 New here: `src/driver_obsbot/controls.py` (the control table + `TwinControlPlane`), `config.py` (`ObsbotConfig`,
 `make_camera`), `tests/test_conformance.py`, `tests/test_net_conf.py`, `tests/test_package.py`, decision 0002.
+
+## Where it stands now (2026-12-10)
+
+History above is as lifted; this is the package today.
+
+- The twin's physics is robot_models' (0003's amendment): `FirmwareTwin(model=..., scene=...)` takes a
+  `PinholeCameraModel` and a `Scene`, and the gimbal's axes are `JointModel`s. Pinned at **robot_models 0.7.1
+  (`a9261c6`)**, after 0.6.0 (`88a7931`, the plug) and 0.7.0 (`85069a7`, the default card fixed in the world so the
+  picture follows the gimbal).
+- Frame time on the twin (median `FirmwareTwin.read()`, CPU ms, load ~52, `tools/bench_twin_frame.py`): 640x360
+  7 / 8 ms home / panned, 1280x720 23 / 26 ms, 1920x1080 54 / 60 ms (the bam_ws twin did ~18 ms at 1080p with a
+  lens-fixed tiled card). Table and method: README, "The twin's frame time".
+- Also new since the lift: `families.py`, `part.py` (`ObsbotPart`, robot_models' CAMERA_RGB outside), `spec.py`
+  (robot_models' shared driver rulers), `replay.py`, `vendor_tool.py`, `msgs.py`, `devices.py`; decision 0003.
 
 ## What stayed in bam_ws, and why
 

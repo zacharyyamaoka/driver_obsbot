@@ -55,8 +55,9 @@ so the plug is theirs and the word "plant" goes:
   family's measured lens (`optics.pinhole_model`: f = 790.7 px at 1280 wide). `optics.py` keeps only what is the
   OBSBOT's own: the measured focal length and the digital zoom, which is a crop the firmware makes
   (`optics.zoomed`), so the twin applies it to the model it was given.
-- **What is in front of the lens: `scene=`**, a robot_models `Scene` (`set_scene`). Default `IdealScene` (the test card,
-  fixed to the lens); `MujocoScene(world, camera)` sees a world, and the gimbal's pose aims it
+- **What is in front of the lens: `scene=`**, a robot_models `Scene` (`set_scene`). Default `IdealScene` (the test card;
+  fixed in the world since robot_models 0.7.0, so the picture pans and tilts across it; it was fixed to the lens on
+  0.6.0); `MujocoScene(world, camera)` sees a world, and the gimbal's pose aims it
   (`firmware_twin.gimbal_camera_pose`: pan about the optical y axis, then tilt about x). The MJCF camera is the
   OBSBOT's home optical frame.
 - **The gimbal's axes: robot_models `JointModel`s** (`GimbalJoints(pan, tilt)`, `set_gimbal_joints`; default
@@ -71,6 +72,18 @@ so the plug is theirs and the word "plant" goes:
   `model_of_device` -> `family_of_device`): "model" now means a physics model; the OBSBOT Tiny 4K and the EMEET PIXY
   are product families. The old module and names still import. The camera's `model` property (the family) keeps its
   name: it is the real driver's public API, borrowed by the twin, so the twin's plugged optics are `camera_model`.
-- Lost and said: with the default `IdealScene` the picture no longer moves with the gimbal (the old `TiledScene` did);
+- ~~Lost and said: with the default `IdealScene` the picture no longer moves with the gimbal (the old `TiledScene` did);
   a scene that moves needs `MujocoScene` (or a pose-aware synthetic scene in robot_models, not here by the rule).
-  A frame costs ~40 ms at 1920x1080 on the twin (robot_models' render; was ~18 ms), ~2 ms at 640x360.
+  A frame costs ~40 ms at 1920x1080 on the twin (robot_models' render; was ~18 ms), ~2 ms at 640x360.~~ True on
+  robot_models 0.6.0 only; see the current state below.
+
+### Current state (2026-12-10, robot_models 0.7.1 @ a9261c6)
+
+- The plugs are as above: `model=` (`PinholeCameraModel`), `scene=` (`Scene`), a `JointModel` per gimbal axis.
+- robot_models 0.7.0 (85069a7) made `IdealScene` world-fixed, so the default twin picture follows the gimbal again
+  (`tests/test_physics_plugs.py` checks the centre pixel against the lens geometry at 4 pan / tilt poses); a turned
+  card cost up to 3x a home one there (1920x1080 ~150 ms vs ~52 ms).
+- robot_models 0.7.1 (a9261c6) builds the turned card from one vector per row and column and caches the ray grid; a
+  twin frame (`tools/bench_twin_frame.py`, CPU ms, load ~52) is now 7 / 8 ms at 640x360 home / panned, 23 / 26 ms at
+  1280x720 and 54 / 60 ms at 1920x1080. The twin keeps 30 fps up to 720p, not at full HD; at 1080p ~28 ms is the
+  render and ~19 ms this twin's float -> BGR bytes (`render_pixels`). Full table: README, "The twin's frame time".

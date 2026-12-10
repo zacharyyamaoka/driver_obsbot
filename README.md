@@ -105,7 +105,7 @@ Each rung's oracle is never this package's own code. Zach (2026-12-10): "Vendors
 |---|---|---|---|---|
 | **D0** vendor only | the camera answers the vendor stack with no line of this package: list, read, write + restore a control, one frame | `v4l2-ctl`, OpenCV's V4L2 backend | [`examples/00_vendor_only.py`](examples/00_vendor_only.py) | written, not run on hardware |
 | **D1** our driver | robot_msgs <-> vendor types and back (`CameraSettings` <-> controls, `Image` <-> `CameraFrame`; robot_models `camera/rgb`), and the real driver reads exactly what the vendor tool reads, every control | robot_msgs' unit rules; `v4l2-ctl --list-ctrls`, rows matched by V4L2 id | `msgs.py`, `vendor_tool.py`; `tests/test_msgs.py`, `tests/test_vendor_parity.py::test_real_driver_reads_match_v4l2_ctl` | types: green; real parity: written, gated on `DRIVER_OBSBOT_REAL=1`, not run |
-| **D2** firmware twin | a recorded real session replays on the firmware twin with every accept / reject / clamp identical (physics not compared); robot_models' CAMERA_RGB conformance passes on the twin's part | the recording; robot_models' shared driver rulers (`DriverRulers`) | `replay.py`, `spec.py`, `tools/record_session.py`, `tests/test_driver_rulers.py`, `tests/test_replay.py` | green on what is recorded: the one real recording (8 requested gimbal moves, 2026-11-15, `docs/evidence/`) replays identically, accept-as-is only; the rulers' conformance (15 checks, 2 n/a), doctored-recording and ignoring-firmware mutants all pass; **no conf session recorded yet** (clamps, holes, inactive), so the control rules are proven against `controls.TINY_4K`, not a recording; physics plugs re-run on robot_models 0.7.0 (85069a7): the default picture follows the gimbal again (`tests/test_physics_plugs.py`, centre pixel vs the lens geometry at 4 pan/tilt poses), but a turned 1920x1080 frame costs ~130 ms (home ~48 ms, 640x360 6 / 18 ms; was ~18 ms before the move to robot_models), so the twin is not real-time at full HD |
+| **D2** firmware twin | a recorded real session replays on the firmware twin with every accept / reject / clamp identical (physics not compared); robot_models' CAMERA_RGB conformance passes on the twin's part | the recording; robot_models' shared driver rulers (`DriverRulers`) | `replay.py`, `spec.py`, `tools/record_session.py`, `tests/test_driver_rulers.py`, `tests/test_replay.py` | green on what is recorded: the one real recording (8 requested gimbal moves, 2026-11-15, `docs/evidence/`) replays identically, accept-as-is only; the rulers' conformance (15 checks, 2 n/a), doctored-recording and ignoring-firmware mutants all pass; **no conf session recorded yet** (clamps, holes, inactive), so the control rules are proven against `controls.TINY_4K`, not a recording; physics plugs re-run on robot_models 0.7.1 (a9261c6): the default picture follows the gimbal (`tests/test_physics_plugs.py`, centre pixel vs the lens geometry at 4 pan/tilt poses), and a turned frame now costs about what a home frame does: 1920x1080 ~60 ms (was ~150 ms on 0.7.0), 1280x720 ~26 ms, so the twin keeps 30 fps up to 720p but not at full HD ([frame time](#the-twins-frame-time)) |
 | **D3** like_keras component | the part, wrapped by like_keras, reads a frame on its `read` port and takes a setting on its `configure` port, alone and wired in a Deployment | like_keras' own `part_component` (its CAMERA_RGB class) | [`examples/plot_02_like_keras_component.py`](examples/plot_02_like_keras_component.py), `tests/test_d3_like_keras.py` | green on the firmware twin (2026-12-10, like_keras c0a75ad): a 320x180 bgr8 frame read, manual exposure set through `configure` and read back on `settings`; not run on the real camera; robotparts PEP 0010's full gate list not run |
 | **D4** RobotDx | plug it in and every tab fills: State, Config, Log, Utilities (+ Command) | io-diagnostics' contract (`contract/record.py`) | `diagnostics.py`; `tests/test_diagnostics.py::test_d4_the_robotdx_page_fills_from_the_firmware_twin` | on fixtures + the firmware twin's control plane: State, Config, Utilities green; Log = its events; Command tab not built; io-diagnostics plugins.d runs it since ba04407 (not seen live: the camera is on the arm mini PC) |
 
@@ -182,6 +182,29 @@ are written on every `open()`, automatic masters first; a refused value fails th
 `ImageControls.neutral()`; their steps are assumed 1; `focus_absolute` follows the kernel's inactive-under-autofocus
 rule where that fixture showed it active. One run settles all of them: the real half of the conformance suite
 (`test_control_table_matches_the_device`) prints every row that differs.
+
+### The twin's frame time
+
+One `FirmwareTwin.read()`, median of 15, CPU ms (`time.thread_time`) / wall ms, measured 2026-12-10 with
+`tools/bench_twin_frame.py` in the device-free sandbox, CPU only, the two versions run back to back at load average
+~52 (the machine shared with ~50 agent processes). Panned = pan 30 deg, tilt 15 deg.
+
+| size | pose | robot_models 0.7.0 (85069a7) | robot_models 0.7.1 (a9261c6) |
+|---|---|---|---|
+| 640x360 | home | 10.2 / 10.2 | 7.1 / 7.1 |
+| 640x360 | panned | 21.9 / 21.9 | 8.3 / 8.3 |
+| 1280x720 | home | 27.0 / 27.0 | 23.1 / 23.2 |
+| 1280x720 | panned | 73.8 / 74.0 | 25.8 / 25.9 |
+| 1920x1080 | home | 52.3 / 52.3 | 54.0 / 54.3 |
+| 1920x1080 | panned | 148.5 / 148.5 | 59.8 / 60.8 |
+
+A second back-to-back pair at load ~48 gave 0.7.1 within 1-4 ms of these (0.7.0 panned 1080p: 193 ms). What is left at
+full HD is the home frame's own cost: robot_models' render ~28 ms CPU and this twin turning the float picture into BGR
+bytes ~19 ms (`firmware_twin.render_pixels`; split measured the same day, 15 frames each).
+
+```bash
+env -u VIRTUAL_ENV /usr/bin/python3 -I /home/bam/arm_motion_bench/scripts/no_device_run.py -- uv run --project /home/bam/driver_obsbot python /home/bam/driver_obsbot/tools/bench_twin_frame.py
+```
 
 ## The network device (dora-rs)
 
