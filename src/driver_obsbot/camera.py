@@ -14,7 +14,7 @@ from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any
 
 from .discovery import camera_key, resolve_device_path
-from .models import OBSBOT, PtzModel, model_of_device
+from .families import OBSBOT, CameraFamily, family_of_device
 from .mount import IDENTITY, CameraMount, mount_for
 from .types import (
     ARCSECONDS_PER_DEGREE,
@@ -153,7 +153,7 @@ class ObsbotPtzCamera:
         self._auto_mount = mount == "auto"
         self._mount: CameraMount = mount if isinstance(mount, CameraMount) else IDENTITY
         #: Which camera family this is (signs, lens); known once the device resolves.
-        self._model: PtzModel = OBSBOT
+        self._model: CameraFamily = OBSBOT
 
     # ---------------------------------------------------------------- lifecycle
 
@@ -246,13 +246,16 @@ class ObsbotPtzCamera:
 
     def _load_auto_mount(self) -> None:
         if self.device_path is not None:
-            self._model = model_of_device(self.device_path)
+            self._model = family_of_device(self.device_path)
         if self._auto_mount and self.device_path is not None:
             self._mount = mount_for(camera_key(self.device_path))
 
     @property
-    def model(self) -> PtzModel:
-        """The camera family (:mod:`driver_obsbot.models`): pan/tilt signs and lens."""
+    def model(self) -> CameraFamily:
+        """The camera family (:mod:`driver_obsbot.families`): pan/tilt signs and lens.
+
+        A product line, not a physics model: the firmware twin's optics are its ``camera_model`` (robot_models'
+        PinholeCameraModel, plugged with ``FirmwareTwin(model=...)``)."""
 
         return self._model
 

@@ -24,7 +24,7 @@ import os
 import struct
 from pathlib import Path
 
-from .models import MODELS, OBSBOT, PtzModel
+from .families import FAMILIES, OBSBOT, CameraFamily
 from .types import DeviceInfo
 from .v4l2 import _ioc
 
@@ -90,7 +90,7 @@ def is_capture_node(device_path: str) -> bool:
     return bool(effective & V4L2_CAP_VIDEO_CAPTURE)
 
 
-def _find_cameras(models: tuple[PtzModel, ...]) -> tuple[DeviceInfo, ...]:
+def _find_cameras(families: tuple[CameraFamily, ...]) -> tuple[DeviceInfo, ...]:
     if not _SYSFS_VIDEO4LINUX.is_dir():
         return ()
 
@@ -102,7 +102,7 @@ def _find_cameras(models: tuple[PtzModel, ...]) -> tuple[DeviceInfo, ...]:
         card_name = _read_sysfs_text(node / "name") or ""
         vendor_id, product_id, serial = _usb_ids(node.name)
 
-        model = next((m for m in models if m.matches(vendor_id, card_name)), None)
+        model = next((m for m in families if m.matches(vendor_id, card_name)), None)
         if model is None:
             continue
 
@@ -139,9 +139,9 @@ def find_obsbot_cameras() -> tuple[DeviceInfo, ...]:
 
 
 def find_ptz_cameras() -> tuple[DeviceInfo, ...]:
-    """Every supported PTZ camera (:data:`~driver_obsbot.models.MODELS`) attached."""
+    """Every supported PTZ camera (:data:`~driver_obsbot.families.FAMILIES`) attached."""
 
-    return _find_cameras(MODELS)
+    return _find_cameras(FAMILIES)
 
 
 def resolve_device_path(device_path: str | None = None) -> str:

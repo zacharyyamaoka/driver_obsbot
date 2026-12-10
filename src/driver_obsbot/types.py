@@ -51,7 +51,7 @@ class DeviceInfo:
     vendor_id: str
     product_id: str
     serial: str | None = None
-    #: :attr:`driver_obsbot.models.PtzModel.key` of the camera family.
+    #: :attr:`driver_obsbot.families.CameraFamily.key` of the camera family.
     model_key: str = "obsbot"
 
     @property
