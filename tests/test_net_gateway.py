@@ -228,3 +228,22 @@ def test_goto_reports_the_pose_after_the_move_not_a_stale_state(capsys):
     assert cli.command_goto(StaleClient(), arguments) == 0
     result = json.loads(capsys.readouterr().out)
     assert (result["pan_deg"], result["tilt_deg"], result["zoom"], result["moves_seq"]) == (0.0, 0.0, 0, 6)
+
+
+def test_main_leaves_no_watchdog_or_signal_handler_behind(tmp_path, capsys):
+    """cli.main called in-process (as these tests and any embedding caller do) must not leave its os._exit watchdog
+    armed or its SIGINT/SIGTERM handlers installed: under load the suite ran past the watchdog's deadline and the
+    timer killed the whole pytest process with exit 3 (2026-12-10)."""
+    import signal
+    import threading
+
+    before = {signal.SIGINT: signal.getsignal(signal.SIGINT), signal.SIGTERM: signal.getsignal(signal.SIGTERM)}
+    timers_before = {thread for thread in threading.enumerate() if isinstance(thread, threading.Timer)}
+    assert cli.main(["--socket", str(tmp_path / "nothing.sock"), "status", "--json"]) == cli.EXIT_NO_LINK
+    capsys.readouterr()
+    left = [thread for thread in threading.enumerate()
+            if isinstance(thread, threading.Timer) and thread not in timers_before and thread.is_alive()]
+    for thread in left:
+        thread.join(timeout=1.0)
+    assert not [thread for thread in left if thread.is_alive()], "the watchdog timer outlived main()"
+    assert {name: signal.getsignal(name) for name in before} == before, "main() left its signal handlers installed"

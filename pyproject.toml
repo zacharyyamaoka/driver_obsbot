@@ -54,14 +54,16 @@ obsbot = "driver_obsbot"
 # this driver's part; the driver never imports it (package_template's driver kind).
 # WHY no mujoco pin (2026-12-10): robot_models 0.7.0 fixed the hinge check that broke on mujoco >= 3.17 and tests
 # 3.11 and the newest release, so robot_models' [mujoco] extra picks the version.
+# matplotlib: test_d3_like_keras runs the D3 gallery example, which draws its result.
 dev = ["pytest>=8", "numpy>=2.2", "opencv-python>=5.0,<6", "robot-models-lib[mujoco]>=0.7.1",
-       "like-keras[robot]>=0.1.0"]
+       "like-keras[robot]>=0.1.0", "matplotlib>=3.9"]
 # WHY pinned majors: every package's site must look the same; bump them here in the template, then `copier update`.
 docs = [
     "mkdocs>=1.6,<2",          # 2.0 drops plugins; stay on 1.x until Zensical
     "mkdocs-material>=9.7,<10",
     "mkdocstrings[python]>=0.29",
     "mkdocs-gallery>=0.10",
+    "matplotlib>=3.9",         # gallery examples draw their result (every card needs a picture)
     "pillow>=11",              # mkdocs-gallery makes the card thumbnails with it
     "like-keras[robot]>=0.1.0",  # the gallery runs the D3 example (plot_02_like_keras_component.py)
 ]

@@ -19,6 +19,10 @@ from pathlib import Path
 
 import pytest
 
+# WHY agg: the gallery examples end in plt.show() (every card draws its result), and test_d3_like_keras runs one; with a
+# display, matplotlib's default backend opens a window and blocks the test until someone closes it.
+os.environ.setdefault("MPLBACKEND", "agg")
+
 # The tests import net_harness as a top-level module (as in bam_ws).
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 

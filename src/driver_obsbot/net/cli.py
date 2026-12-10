@@ -335,7 +335,7 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def _watchdog(seconds: float) -> None:
+def _watchdog(seconds: float) -> threading.Timer:
     def fire() -> None:
         print(f"obsbot-net: watchdog: still running after {seconds:g} s, exiting", file=sys.stderr)
         os._exit(EXIT_NO_LINK)
@@ -343,15 +343,30 @@ def _watchdog(seconds: float) -> None:
     timer = threading.Timer(seconds, fire)
     timer.daemon = True
     timer.start()
+    return timer
 
 
 def main(argv: list[str] | None = None) -> int:
+    # WHY disarm on return: main() also runs in-process (the tests, any embedding caller); an armed watchdog outlived it
+    # and os._exit(3)'d the whole pytest run once the suite was slower than its deadline (2026-12-10).
     arguments = build_parser().parse_args(argv)
+    watchdog = None
     if arguments.command != "watch":
-        _watchdog(arguments.timeout * 2 + 10 + getattr(arguments, "settle", 0.0))
-    signal.signal(signal.SIGINT, lambda *_: os._exit(EXIT_INTERRUPTED))
-    if hasattr(signal, "SIGTERM"):
-        signal.signal(signal.SIGTERM, lambda *_: os._exit(EXIT_INTERRUPTED))
+        watchdog = _watchdog(arguments.timeout * 2 + 10 + getattr(arguments, "settle", 0.0))
+    stop_signals = [signal.SIGINT] + ([signal.SIGTERM] if hasattr(signal, "SIGTERM") else [])
+    previous_handlers = {number: signal.getsignal(number) for number in stop_signals}
+    for number in stop_signals:
+        signal.signal(number, lambda *_: os._exit(EXIT_INTERRUPTED))
+    try:
+        return _run(arguments)
+    finally:
+        if watchdog is not None:
+            watchdog.cancel()
+        for number, handler in previous_handlers.items():
+            signal.signal(number, handler)
+
+
+def _run(arguments: argparse.Namespace) -> int:
     try:
         client = CameraClient(arguments.sender or default_sender(), _address(arguments))
     except CameraLinkError as exc:
