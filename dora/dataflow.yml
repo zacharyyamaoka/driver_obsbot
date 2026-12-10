@@ -1,0 +1,56 @@
+# obsbot: the OBSBOT PTZ webcam on bam-gpu as an always-on dora 0.5.0 network device.
+# Kept running by the user unit obsbot-dataflow.service (dora/keep_dataflow.sh); by hand:
+#   /home/bam/hyper_rgb/netbelt/.venv/bin/dora start /home/bam/driver_obsbot/dora/dataflow.yml --name obsbot --detach
+#
+# WHY every node on machine "ubuntu" (dispatcher-approved 2026-11-14): the camera owns the Data Recorder's
+# frame tap, so this dataflow must start and stay up whatever the Windows box does. A node on "hyper" would
+# make `dora start` wait for that daemon, and a replaced remote daemon leaves a dataflow Running with nodes
+# gone (netbelt's 2026-11-14 incidents). Other machines reach the camera through obsbot_gateway's LAN listener
+# (or, later, the obsbot-lan dataflow), never by joining this one.
+# It shares the netbelt coordinator and the "ubuntu" daemon (systemd user units dora-coordinator,
+# dora-daemon-ubuntu); its nodes therefore run on core 22 at nice 19, as the daemon does.
+nodes:
+  - id: obsbot_node
+    _unstable_deploy:
+      machine: ubuntu
+    path: /home/bam/driver_obsbot/dora/bin/obsbot-node
+    # WHY always: a crashed camera node must not leave the dataflow Running with nobody holding the stream
+    # (the recorder's tap would stop); dora 0.5.0 respawns the node in place.
+    restart_policy: always
+    env:
+      OBSBOT_CAPTURE: 1920x1080@15
+      OBSBOT_IMAGE_MAX_WIDTH: "960"
+      # WHY off core 22 (2026-11-15): the shared dora daemon lives on core 22 and its event loop stalled up to
+      # 4 s under load; the node's decode load there made it worse for every dataflow (dora_node.main says more).
+      OBSBOT_CPUS: "0-21,23"
+    inputs:
+      tick: dora/timer/millis/100      # image <= 10 Hz, state 2 Hz, health 1 Hz
+      command: obsbot_gateway/command  # CameraCommand JSON (src/driver_obsbot/net/protocol.py)
+    outputs:
+      - image      # JPEG <= 960 px; metadata encoding/width/height/primitive (dora-hub's) + wall, seq, pose
+      - state      # CameraState JSON: pose, limits, moves_seq, last_move
+      - health     # CameraHealth JSON: level, code, message, fps, frame age, tap
+      - reply      # CameraReply JSON, per command
+      - snapshot   # JPEG at capture resolution, per snapshot request with full=true
+
+  # obsbot_gateway: the ONE dora connection CLIs use, a normal node so it subscribes at dataflow start
+  # (src/driver_obsbot/net/gateway.py says why). obsbot-net, obsbot-agent's fallback and RobotDx talk to it over the socket.
+  - id: obsbot_gateway
+    _unstable_deploy:
+      machine: ubuntu
+    path: /home/bam/driver_obsbot/dora/bin/obsbot-gateway
+    restart_policy: always
+    env:
+      OBSBOT_NET_SOCKET: /home/bam/.local/share/obsbot-net/run/obsbot.sock
+      # The LAN listener: CLIs on other LAN machines (the Windows camera box) connect here, with no dora
+      # node on their machine. Bound to this host's LAN address only; peers outside 192.168.1.0/24 refused.
+      OBSBOT_NET_LAN: 192.168.1.65:47911
+      OBSBOT_NET_LAN_ALLOW: 192.168.1.0/24
+    inputs:
+      image: obsbot_node/image
+      state: obsbot_node/state
+      health: obsbot_node/health
+      reply: obsbot_node/reply
+      snapshot: obsbot_node/snapshot
+    outputs:
+      - command

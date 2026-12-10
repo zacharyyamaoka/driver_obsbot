@@ -1,0 +1,3 @@
+#!/bin/sh
+# obsbot-net from the service's venv, from any cwd (the CLI itself is standard library only).
+exec "${OBSBOT_NET_VENV:-$HOME/.local/share/obsbot-net/venv}/bin/python" -m driver_obsbot.net.cli "$@"

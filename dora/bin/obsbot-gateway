@@ -1,0 +1,3 @@
+#!/bin/sh
+# dora spawns this as obsbot_gateway. Same WHY as bin/obsbot-node.
+exec "${OBSBOT_NET_VENV:-$HOME/.local/share/obsbot-net/venv}/bin/python" -m driver_obsbot.net.gateway "$@"

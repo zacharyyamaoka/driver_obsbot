@@ -1,0 +1,35 @@
+# obsbot-twin: the same graph on the camera's twin (twin.py), all on machine "ubuntu", with its own socket and
+# tap directory, so it runs BESIDE the real one (tests, demos, a machine with no OBSBOT). No LAN listener.
+#   /home/bam/hyper_rgb/netbelt/.venv/bin/dora start /home/bam/driver_obsbot/dora/dataflow.twin.yml --name obsbot-twin --detach
+#   OBSBOT_NET_SOCKET=/home/bam/.local/share/obsbot-net/run/obsbot-twin.sock /home/bam/driver_obsbot/dora/bin/obsbot-net status
+# Stop it yourself: /home/bam/hyper_rgb/netbelt/.venv/bin/dora stop --name obsbot-twin
+nodes:
+  - id: obsbot_node
+    _unstable_deploy:
+      machine: ubuntu
+    path: /home/bam/driver_obsbot/dora/bin/obsbot-node
+    restart_policy: always
+    env:
+      OBSBOT_TWIN: "1"
+      OBSBOT_CAPTURE: 960x540@10
+      OBSBOT_TAP_DIR: /home/bam/.local/share/obsbot-net/twin-tap
+      OBSBOT_TAP_ALWAYS: "1"
+      OBSBOT_MOVES_LOG: /home/bam/.local/share/obsbot-net/twin-moves.jsonl
+    inputs:
+      tick: dora/timer/millis/100
+      command: obsbot_gateway/command
+    outputs: [image, state, health, reply, snapshot]
+  - id: obsbot_gateway
+    _unstable_deploy:
+      machine: ubuntu
+    path: /home/bam/driver_obsbot/dora/bin/obsbot-gateway
+    restart_policy: always
+    env:
+      OBSBOT_NET_SOCKET: /home/bam/.local/share/obsbot-net/run/obsbot-twin.sock
+    inputs:
+      image: obsbot_node/image
+      state: obsbot_node/state
+      health: obsbot_node/health
+      reply: obsbot_node/reply
+      snapshot: obsbot_node/snapshot
+    outputs: [command]

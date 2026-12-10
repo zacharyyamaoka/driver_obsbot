@@ -1,0 +1,21 @@
+# obsbot: keep the "obsbot" dora dataflow (the OBSBOT PTZ camera's node + gateway) running on bam-gpu.
+# Install (once): ln -s this file into ~/.config/systemd/user/ and default.target.wants/, then daemon-reload.
+# Pause restarts:  touch ~/.local/share/obsbot-net/run/obsbot.hold
+# Stop it (run yourself): systemctl --user stop obsbot-dataflow.service && /home/bam/hyper_rgb/netbelt/.venv/bin/dora stop --name obsbot
+[Unit]
+Description=keep the obsbot dora dataflow running (OBSBOT PTZ camera, driver_obsbot)
+# WHY After= and no Wants=/Requires=: the coordinator and daemon are the belt's units; this unit never starts,
+# stops or restarts them. If they are down, the supervisor just retries.
+After=dora-daemon-ubuntu.service
+
+[Service]
+Type=simple
+# WHY core 22 + nice 19: a powered robot arm shares this host.
+ExecStart=/usr/bin/taskset -c 22 /usr/bin/nice -n 19 /home/bam/driver_obsbot/dora/keep_dataflow.sh obsbot /home/bam/driver_obsbot/dora/dataflow.yml /home/bam/driver_obsbot/dora/bin/obsbot-net status --json
+StandardOutput=append:%h/.local/share/obsbot-net/logs/obsbot-dataflow.log
+StandardError=append:%h/.local/share/obsbot-net/logs/obsbot-dataflow.log
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=default.target
