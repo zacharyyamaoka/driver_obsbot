@@ -16,7 +16,11 @@ requires-python = ">=3.11"
 # itself); robot_msgs is the shared contract every package speaks (DeviceAddress for discovery, CameraSettings and
 # Image for the camera/rgb contract: devices.py, msgs.py). `import driver_obsbot` and driver_obsbot.net still
 # import without it (lazy), so the Windows camera box's CLI needs neither it nor numpy.
-dependencies = ["robot-msgs>=0.28.0"]
+# WHY robot-models-lib at runtime too (2026-12-10, robot_models PEP 0008, "a twin copies software, a model approximates
+# physics"): the firmware twin's physics plugs are robot_models' (PinholeCameraModel + Scene for the optics and what is
+# in front of the lens, RigidJointModel for the gimbal's pan and tilt axes) and the part outside (part.py) is its
+# CAMERA_RGB contract. robot_models needs only numpy + robot_msgs, which robot_msgs already brought.
+dependencies = ["robot-msgs>=0.28.0", "robot-models-lib>=0.6.0"]
 
 [project.optional-dependencies]
 # Frames (the capture plane) and the twin's synthetic frames. Versions: what bam_ws's lock ran on 2026-12-10;
@@ -45,8 +49,12 @@ driver-obsbot-diagnostics = "driver_obsbot.diagnostics:main"
 obsbot = "driver_obsbot"
 
 [dependency-groups]
-# robot-models-lib: test-only, to check that msgs.CONTRACT_KEY is robot_models' camera/rgb contract.
-dev = ["pytest>=8", "numpy>=2.2", "opencv-python>=5.0,<6", "robot-models-lib>=0.4.0"]
+# robot-models-lib[mujoco]: the twin seen through a MuJoCo world (MujocoScene) in tests; like-keras[robot]: rung D3, the
+# OBSBOT part as a like_keras component (examples/plot_02_like_keras_component.py). WHY dev/docs only: like_keras wraps
+# this driver's part; the driver never imports it (package_template's driver kind).
+dev = ["pytest>=8", "numpy>=2.2", "opencv-python>=5.0,<6", "robot-models-lib[mujoco]>=0.6.0",
+       # WHY ==3.11.0: robot_models' own test extra freezes it (MujocoScene's mj_multiRay call was proven there).
+       "mujoco==3.11.0", "like-keras[robot]>=0.1.0"]
 # WHY pinned majors: every package's site must look the same; bump them here in the template, then `copier update`.
 docs = [
     "mkdocs>=1.6,<2",          # 2.0 drops plugins; stay on 1.x until Zensical
@@ -54,6 +62,7 @@ docs = [
     "mkdocstrings[python]>=0.29",
     "mkdocs-gallery>=0.10",
     "pillow>=11",              # mkdocs-gallery makes the card thumbnails with it
+    "like-keras[robot]>=0.1.0",  # the gallery runs the D3 example (plot_02_like_keras_component.py)
 ]
 
 [tool.uv]
@@ -63,7 +72,8 @@ override-dependencies = ["robot-msgs @ git+https://github.com/zacharyyamaoka/rob
 
 [tool.uv.sources]
 robot-msgs = { git = "https://github.com/zacharyyamaoka/robot_msgs", rev = "57a8121" }  # WHY git, not the local path: CI (docs workflow) has no /home/bam; bump rev with robot_msgs
-robot-models-lib = { git = "https://github.com/zacharyyamaoka/robot_models", rev = "87d7d21" }  # WHY git: as above
+robot-models-lib = { git = "https://github.com/zacharyyamaoka/robot_models", rev = "88a7931" }  # WHY git: as above
+like-keras = { git = "https://github.com/zacharyyamaoka/like_keras", rev = "c0a75ad" }  # WHY git: as above (dev/docs only)
 
 [build-system]
 requires = ["hatchling"]
