@@ -10,7 +10,7 @@ below verbatim (pymdownx.snippets), so they are written once. Headings are the p
 
 The OBSBOT Tiny 4K's real driver and its **firmware twin** behind one API: a generic conf_get/conf_set over the V4L2 controls that the twin accepts, rejects, clamps and quantises as the camera's firmware does (a pure `step` over frozen data; the gimbal's physics is a plug), robot_msgs messages in and out, transport-agnostic discovery, its own RobotDx plugin, and the dora-rs wrapper (service, protocol obsbot-net/1, gateway, CLI, status) around it.
 
-📖 **[Docs](https://zacharyyamaoka.github.io/driver-obsbot/)** · [Gallery](https://zacharyyamaoka.github.io/driver-obsbot/gallery/) · [Contract](https://zacharyyamaoka.github.io/driver-obsbot/explanation/contract/) · [Decisions](https://zacharyyamaoka.github.io/driver-obsbot/peps/)
+📖 **[Docs](https://driver-obsbot.zacharyyamaoka.com/)** · [Gallery](https://driver-obsbot.zacharyyamaoka.com/gallery/) · [Contract](https://driver-obsbot.zacharyyamaoka.com/explanation/contract/) · [Decisions](https://driver-obsbot.zacharyyamaoka.com/peps/)
 <!-- --8<-- [end:overview] -->
 
 ## Install
@@ -200,10 +200,10 @@ env -u VIRTUAL_ENV /usr/bin/python3 -I /home/bam/arm_motion_bench/scripts/no_dev
 <!-- --8<-- [start:docs-map] -->
 | | |
 |---|---|
-| [Tutorial](https://zacharyyamaoka.github.io/driver-obsbot/tutorial/) | learn it by doing, simple → complex (the gallery, in order) |
-| [How-to](https://zacharyyamaoka.github.io/driver-obsbot/how-to/) | recipes for one goal each |
-| [Reference](https://zacharyyamaoka.github.io/driver-obsbot/reference/) | the API, generated from the code |
-| [Explanation](https://zacharyyamaoka.github.io/driver-obsbot/explanation/) | why: the [contract](https://zacharyyamaoka.github.io/driver-obsbot/explanation/contract/), the [decisions](https://zacharyyamaoka.github.io/driver-obsbot/peps/) |
+| [Tutorial](https://driver-obsbot.zacharyyamaoka.com/tutorial/) | learn it by doing, simple → complex (the gallery, in order) |
+| [How-to](https://driver-obsbot.zacharyyamaoka.com/how-to/) | recipes for one goal each |
+| [Reference](https://driver-obsbot.zacharyyamaoka.com/reference/) | the API, generated from the code |
+| [Explanation](https://driver-obsbot.zacharyyamaoka.com/explanation/) | why: the [contract](https://driver-obsbot.zacharyyamaoka.com/explanation/contract/), the [decisions](https://driver-obsbot.zacharyyamaoka.com/peps/) |
 
 | [DATASHEET.md](https://github.com/zacharyyamaoka/driver_obsbot/blob/main/DATASHEET.md) | the camera's measured behaviour: sign convention, lens, latency, concurrency |
 | [docs/provenance.md](https://github.com/zacharyyamaoka/driver_obsbot/blob/main/docs/provenance.md) | which file came from where in bam_ws, at which commit, and what stayed behind |
@@ -213,7 +213,7 @@ env -u VIRTUAL_ENV /usr/bin/python3 -I /home/bam/arm_motion_bench/scripts/no_dev
 ## Decisions
 
 One record per real decision, in [`docs/peps/`](docs/peps/) (newest first; all of them on the
-[docs site](https://zacharyyamaoka.github.io/driver-obsbot/peps/)).
+[docs site](https://driver-obsbot.zacharyyamaoka.com/peps/)).
 
 <!-- package-graph:decisions — generated from docs/peps frontmatter by tools/package_graph.py -->
 - [0003 · The twin is a firmware twin: a pure step over frozen data, physics behind a plug, the contract is data types](docs/peps/0003-firmware-twin-pure-step-plant-plug.md) — accepted, 2026-12-10
