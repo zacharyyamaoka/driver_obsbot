@@ -82,7 +82,7 @@ V4l2ControlError 22
 **Out of scope, and where to look instead:**
 
 - The viewer and its gimbal pad, `obsbot-agent`, the microphone and `obsbot-glow`: they stay in bam_ws
-  `src/core/mdp/agent/sensors/obsbot_ptz_camera` (consumers of the driver, not the driver; [provenance](docs/provenance.md)).
+  `src/core/mdp/agent/sensors/obsbot_ptz_camera` (consumers of the driver, not the driver; [provenance](https://github.com/zacharyyamaoka/driver_obsbot/blob/main/docs/provenance.md)).
 - The gimbal's physics and the synthetic scene: robot_models' (Zach, 2026-12-10). Until it has them, two
   stand-ins sit behind the plug in `plant.py`, marked "moves to robot_models".
 - The OBSBOT's AI auto-framing, gestures and tracking: UVC extension units of the vendor SDK, not V4L2.
@@ -205,9 +205,9 @@ env -u VIRTUAL_ENV /usr/bin/python3 -I /home/bam/arm_motion_bench/scripts/no_dev
 | [Reference](https://zacharyyamaoka.github.io/driver-obsbot/reference/) | the API, generated from the code |
 | [Explanation](https://zacharyyamaoka.github.io/driver-obsbot/explanation/) | why: the [contract](https://zacharyyamaoka.github.io/driver-obsbot/explanation/contract/), the [decisions](https://zacharyyamaoka.github.io/driver-obsbot/peps/) |
 
-| [DATASHEET.md](DATASHEET.md) | the camera's measured behaviour: sign convention, lens, latency, concurrency |
-| [docs/provenance.md](docs/provenance.md) | which file came from where in bam_ws, at which commit, and what stayed behind |
-| [docs/log/Log.md](docs/log/Log.md) | how each hardware fact was established (lifted from bam_ws) |
+| [DATASHEET.md](https://github.com/zacharyyamaoka/driver_obsbot/blob/main/DATASHEET.md) | the camera's measured behaviour: sign convention, lens, latency, concurrency |
+| [docs/provenance.md](https://github.com/zacharyyamaoka/driver_obsbot/blob/main/docs/provenance.md) | which file came from where in bam_ws, at which commit, and what stayed behind |
+| [docs/log/Log.md](https://github.com/zacharyyamaoka/driver_obsbot/blob/main/docs/log/Log.md) | how each hardware fact was established (lifted from bam_ws) |
 <!-- --8<-- [end:docs-map] -->
 
 ## Decisions

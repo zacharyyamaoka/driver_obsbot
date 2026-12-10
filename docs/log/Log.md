@@ -1,6 +1,6 @@
 # Log — `obsbot_ptz_camera`
 
-How each claim in [DATASHEET.md](../DATASHEET.md) was established. Every number
+How each claim in [DATASHEET.md](https://github.com/zacharyyamaoka/driver_obsbot/blob/main/DATASHEET.md) was established. Every number
 here came from running something against the hardware, not from a datasheet or
 a search result.
 
