@@ -43,6 +43,18 @@ kind = "ours"
 for = "DeviceAddress (discovery), CameraSettings and Image (the camera/rgb contract's messages)"
 
 [[built_on]]
+name = "robot-models-lib"
+url = "https://github.com/zacharyyamaoka/robot_models"
+kind = "ours"
+for = "the firmware twin's physics (PinholeCameraModel, Scene, JointModel), the CAMERA_RGB outside and the shared driver rulers"
+
+[[built_on]]
+name = "like_keras"
+url = "https://github.com/zacharyyamaoka/like_keras"
+kind = "ours"
+for = "rung D3 (dev/docs only): the OBSBOT part as a like_keras component"
+
+[[built_on]]
 name = "v4l-utils (v4l2-ctl, qv4l2)"
 url = "https://git.linuxtv.org/v4l-utils.git"
 kind = "stock"

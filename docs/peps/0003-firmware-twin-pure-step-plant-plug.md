@@ -8,7 +8,7 @@ date: 2026-12-10
 decided_by: Zach (the names, the plug's owner, functional style); agent (driver_obsbot lane) the shape
 supersedes:
 superseded_by:
-related: ["[[0002-the-twin-is-the-real-driver-with-only|0002]]", "[[Decisions/robotparts/0008-part-model-driver|robotparts 0008]]"]
+related: ["[[0002-the-twin-is-the-real-driver-with-only|0002]]", "[[Decisions/robotparts/0008-part-model-driver|robotparts 0008]]", "[[Decisions/robot_models/0008-a-twin-copies-software-a-model-approximates-physics|robot_models 0008]]"]
 tags: [decision]
 ---
 
@@ -28,12 +28,12 @@ ioctls by mutating a shared device object, with the gimbal's slew and the synthe
 - **Pure core + plug (chosen).** `firmware_twin.step(FirmwareState, Command, dt) -> (FirmwareState, Reply)` over
   frozen dataclasses (`QueryControl` / `GetControl` / `SetControl` / `QueryMenu` -> `ControlInfo` / `ControlValue` /
   `MenuEntry` / `Fault`); `TwinControlPlane._ioctl` only decodes, steps and encodes (0002 still holds above it);
-  `plant.GimbalPlant` / `plant.SceneRenderer` are the plug, with `SlewingGimbal` / `TiledScene` as stand-ins
-  marked "moves to robot_models".
+  the plug was `plant.GimbalPlant` / `plant.SceneRenderer` with `SlewingGimbal` / `TiledScene` as stand-ins
+  marked "moves to robot_models" (until the amendment below: the plug is now robot_models' models).
 
 ## Decision
-`src/driver_obsbot/firmware_twin.py` (core, seam, `FirmwareTwin` camera) and `src/driver_obsbot/plant.py` (the
-plug). The camera/rgb contract's messages are robot_msgs' (`CameraSettings`, `Image`; `msgs.py` converts, pure);
+`src/driver_obsbot/firmware_twin.py` (core, seam, `FirmwareTwin` camera); the physics under it is robot_models'
+(amendment below; `plant.py` is gone). The camera/rgb contract's messages are robot_msgs' (`CameraSettings`, `Image`; `msgs.py` converts, pure);
 devices are robot_msgs `DeviceAddress` (`devices.py`). Backend `"firmware_twin"`; `"twin"`, `ObsbotPtzCameraTwin`
 and `driver_obsbot.twin` stay as aliases.
 
@@ -43,5 +43,34 @@ and `driver_obsbot.twin` stay as aliases.
 - PTZ values are stored raw (device arc-seconds, device sign); degrees exist only at `commanded_pose` and above.
 - robot_msgs is now a runtime dependency (and with it numpy, Python >= 3.11); `import driver_obsbot` and
   `driver_obsbot.net` stay light (lazy).
-- When robot_models grows a gimbal plant and a scene, they plug in with `set_plant` / `set_scene` and the
-  stand-ins go.
+- ~~When robot_models grows a gimbal plant and a scene, they plug in with `set_plant` / `set_scene` and the
+  stand-ins go.~~ Done 2026-12-10, below.
+
+## Amendment 2026-12-10: plant -> model (robot_models PEP 0008)
+
+Zach, 2026-12-10: "a twin copies software, a model approximates physics." robot_models 0.6.0 (88a7931) has the models,
+so the plug is theirs and the word "plant" goes:
+
+- **Optics: `model=`**, a robot_models `PinholeCameraModel` (`FirmwareTwin(model=...)`, `set_model`). Default: the
+  family's measured lens (`optics.pinhole_model`: f = 790.7 px at 1280 wide). `optics.py` keeps only what is the
+  OBSBOT's own: the measured focal length and the digital zoom, which is a crop the firmware makes
+  (`optics.zoomed`), so the twin applies it to the model it was given.
+- **What is in front of the lens: `scene=`**, a robot_models `Scene` (`set_scene`). Default `IdealScene` (the test card,
+  fixed to the lens); `MujocoScene(world, camera)` sees a world, and the gimbal's pose aims it
+  (`firmware_twin.gimbal_camera_pose`: pan about the optical y axis, then tilt about x). The MJCF camera is the
+  OBSBOT's home optical frame.
+- **The gimbal's axes: robot_models `JointModel`s** (`GimbalJoints(pan, tilt)`, `set_gimbal_joints`; default
+  `RigidJointModel`). What was `SlewingGimbal` splits along the rule: the slewing setpoint (`slew_toward`, 120 deg/s)
+  and the position loop (`position_loop_torque`, a deadbeat law tuned for `LOOP_INERTIA_KG_M2` = robot_models' default
+  inertia; the Tiny 4K's loop is not measured) are firmware; the axis they push torque into is a model. On the default
+  rigid joint the gimbal moves exactly as before; a frictional or heavier joint shows its lag.
+- **Exposure:** the twin develops the model's ideal pixels with the exposure the firmware integrates with
+  (`sensor_settings`: manual `exposure_time_absolute`, or an auto-exposure stand-in at the model's full scale; gain 0 dB,
+  the device's 1..48 gain has no measured dB scale).
+- **`models.py` -> `families.py`** (`PtzModel` -> `CameraFamily`, `MODELS` -> `FAMILIES`, `model_for` -> `family_for`,
+  `model_of_device` -> `family_of_device`): "model" now means a physics model; the OBSBOT Tiny 4K and the EMEET PIXY
+  are product families. The old module and names still import. The camera's `model` property (the family) keeps its
+  name: it is the real driver's public API, borrowed by the twin, so the twin's plugged optics are `camera_model`.
+- Lost and said: with the default `IdealScene` the picture no longer moves with the gimbal (the old `TiledScene` did);
+  a scene that moves needs `MujocoScene` (or a pose-aware synthetic scene in robot_models, not here by the rule).
+  A frame costs ~40 ms at 1920x1080 on the twin (robot_models' render; was ~18 ms), ~2 ms at 640x360.

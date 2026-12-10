@@ -8,7 +8,7 @@ below verbatim (pymdownx.snippets), so they are written once. Headings are the p
 <!-- --8<-- [start:overview] -->
 **OBSBOT PTZ webcam driver: V4L2 controls and frames in, the same API on the real camera and its twin**
 
-The OBSBOT Tiny 4K's real driver and its **firmware twin** behind one API: a generic conf_get/conf_set over the V4L2 controls that the twin accepts, rejects, clamps and quantises as the camera's firmware does (a pure `step` over frozen data; the gimbal's physics is a plug), robot_msgs messages in and out, transport-agnostic discovery, its own RobotDx plugin, and the dora-rs wrapper (service, protocol obsbot-net/1, gateway, CLI, status) around it.
+The OBSBOT Tiny 4K's real driver and its **firmware twin** behind one API: a generic conf_get/conf_set over the V4L2 controls that the twin accepts, rejects, clamps and quantises as the camera's firmware does (a pure `step` over frozen data; the physics under it is robot_models' models: a `PinholeCameraModel`, a `Scene`, a `JointModel` per gimbal axis), robot_models' CAMERA_RGB part outside (`ObsbotPart`), robot_msgs messages in and out, transport-agnostic discovery, its own RobotDx plugin, and the dora-rs wrapper (service, protocol obsbot-net/1, gateway, CLI, status) around it.
 
 📖 **[Docs](https://driver-obsbot.zacharyyamaoka.com/)** · [Gallery](https://driver-obsbot.zacharyyamaoka.com/gallery/) · [Contract](https://driver-obsbot.zacharyyamaoka.com/explanation/contract/) · [Decisions](https://driver-obsbot.zacharyyamaoka.com/peps/)
 <!-- --8<-- [end:overview] -->
@@ -16,16 +16,18 @@ The OBSBOT Tiny 4K's real driver and its **firmware twin** behind one API: a gen
 ## Install
 
 <!-- --8<-- [start:install] -->
-Not on GitHub yet; from this checkout (the extras: `hardware` = frames via OpenCV, `dora` = the network node). The one
-runtime dependency is robot_msgs (a path dependency on `/home/bam/robot_msgs`):
+Not on GitHub yet; from this checkout (the extras: `hardware` = frames via OpenCV, `dora` = the network node). The
+runtime dependencies are robot_msgs and robot_models (pinned git revisions in `pyproject.toml`; robot_models brings the
+firmware twin's physics and the part outside, numpy + robot_msgs only):
 
 ```bash
 uv pip install -e "/home/bam/driver_obsbot[hardware]"
 ```
 
 The control plane (pan/tilt/zoom and every V4L2 control) needs nothing but the standard library: the camera's
-"vendor SDK" is the kernel's uvcvideo driver, reached with `fcntl.ioctl`. robot_msgs is imported only where its
-types are used (`devices`, `msgs`), so `import driver_obsbot` and the `obsbot-net` CLI stay light.
+"vendor SDK" is the kernel's uvcvideo driver, reached with `fcntl.ioctl`. robot_msgs and robot_models are imported only
+where their types are used (`devices`, `msgs`, `firmware_twin`, `part`), so `import driver_obsbot` and the `obsbot-net`
+CLI stay light.
 <!-- --8<-- [end:install] -->
 
 ## Quick start
@@ -73,6 +75,8 @@ V4l2ControlError 22
   **firmware twin** (`FirmwareTwin`, earlier `ObsbotPtzCameraTwin`) with the same constructor, methods and errors.
 - The contract as data: robot_msgs `CameraSettings` / `Image` (robot_models' `camera/rgb`) <-> V4L2 controls /
   `CameraFrame` (`msgs.py`); the firmware twin's frozen state, commands and replies (`firmware_twin.py`).
+- robot_models' `CAMERA_RGB` outside over either backend (`part.ObsbotPart`) and this driver's `DriverSpec`
+  (`spec.py`) for robot_models' shared driver rulers.
 - `MATCHES` / `discover()` over robot_msgs `DeviceAddress`: USB and the obsbot-net gateway's Ethernet door.
 - Its RobotDx plugin (`python -m driver_obsbot.diagnostics`), with "Open console (qv4l2)" as a Utility.
 - `ObsbotConfig`, the driver's own config type (robotparts PEP 0008 §4); `make_camera(config, backend=...)`.
@@ -83,8 +87,10 @@ V4l2ControlError 22
 
 - The viewer and its gimbal pad, `obsbot-agent`, the microphone and `obsbot-glow`: they stay in bam_ws
   `src/core/mdp/agent/sensors/obsbot_ptz_camera` (consumers of the driver, not the driver; [provenance](https://github.com/zacharyyamaoka/driver_obsbot/blob/main/docs/provenance.md)).
-- The gimbal's physics and the synthetic scene: robot_models' (Zach, 2026-12-10). Until it has them, two
-  stand-ins sit behind the plug in `plant.py`, marked "moves to robot_models".
+- The physics under the twin: robot_models' (Zach, 2026-12-10: "a twin copies software, a model approximates
+  physics"; robot_models PEP 0008). The twin takes `model=` (a `PinholeCameraModel`, default the measured lens) and
+  `scene=` (a `Scene`: `IdealScene` by default, `MujocoScene` for a world the gimbal aims at), and pushes its position
+  loop's torque into a `JointModel` per gimbal axis (`RigidJointModel` by default).
 - The OBSBOT's AI auto-framing, gestures and tracking: UVC extension units of the vendor SDK, not V4L2.
 - The part's specs and models: robotparts (`parts/…/part.py` builds an `ObsbotConfig`; this package never imports robotparts).
 <!-- --8<-- [end:scope] -->
@@ -98,8 +104,8 @@ Each rung's oracle is never this package's own code. Zach (2026-12-10): "Vendors
 |---|---|---|---|---|
 | **D0** vendor only | the camera answers the vendor stack with no line of this package: list, read, write + restore a control, one frame | `v4l2-ctl`, OpenCV's V4L2 backend | [`examples/00_vendor_only.py`](examples/00_vendor_only.py) | written, not run on hardware |
 | **D1** our driver | robot_msgs <-> vendor types and back (`CameraSettings` <-> controls, `Image` <-> `CameraFrame`; robot_models `camera/rgb`), and the real driver reads exactly what the vendor tool reads, every control | robot_msgs' unit rules; `v4l2-ctl --list-ctrls`, rows matched by V4L2 id | `msgs.py`, `vendor_tool.py`; `tests/test_msgs.py`, `tests/test_vendor_parity.py::test_real_driver_reads_match_v4l2_ctl` | types: green; real parity: written, gated on `DRIVER_OBSBOT_REAL=1`, not run |
-| **D2** firmware twin | a recorded real session replays on the firmware twin with every accept / reject / clamp identical (physics not compared) | the recording | `replay.py`, `tools/record_session.py`, `tests/test_replay.py` | harness ready; the one real recording on disk (8 requested gimbal moves, 2026-11-15, `docs/evidence/`) replays identically, accept-as-is only; **no conf session recorded yet** (clamps, holes, inactive) |
-| **D3** like_keras component | robotparts PEP 0010's component gates | like_keras' component suite | like_keras (builds one component per contract) | not started here: no component in this package by design |
+| **D2** firmware twin | a recorded real session replays on the firmware twin with every accept / reject / clamp identical (physics not compared); robot_models' CAMERA_RGB conformance passes on the twin's part | the recording; robot_models' shared driver rulers (`DriverRulers`) | `replay.py`, `spec.py`, `tools/record_session.py`, `tests/test_driver_rulers.py`, `tests/test_replay.py` | green on what is recorded: the one real recording (8 requested gimbal moves, 2026-11-15, `docs/evidence/`) replays identically, accept-as-is only; the rulers' conformance (15 checks, 2 n/a), doctored-recording and ignoring-firmware mutants all pass; **no conf session recorded yet** (clamps, holes, inactive), so the control rules are proven against `controls.TINY_4K`, not a recording |
+| **D3** like_keras component | the part, wrapped by like_keras, reads a frame on its `read` port and takes a setting on its `configure` port, alone and wired in a Deployment | like_keras' own `part_component` (its CAMERA_RGB class) | [`examples/plot_02_like_keras_component.py`](examples/plot_02_like_keras_component.py), `tests/test_d3_like_keras.py` | green on the firmware twin (2026-12-10, like_keras c0a75ad): a 320x180 bgr8 frame read, manual exposure set through `configure` and read back on `settings`; not run on the real camera; robotparts PEP 0010's full gate list not run |
 | **D4** RobotDx | plug it in and every tab fills: State, Config, Log, Utilities (+ Command) | io-diagnostics' contract (`contract/record.py`) | `diagnostics.py`; `tests/test_diagnostics.py::test_d4_the_robotdx_page_fills_from_the_firmware_twin` | on fixtures + the firmware twin's control plane: State, Config, Utilities green; Log = its events; Command tab not built; io-diagnostics plugins.d runs it since ba04407 (not seen live: the camera is on the arm mini PC) |
 
 ## API: state, configuration, logs, utilities
@@ -111,7 +117,9 @@ Zach (2026-12-10): "each thing will have a state, and configuration, and logs an
 - `camera.ptz` (`PtzState`, degrees, positive pan aims right), `camera.limits`, `camera.observe()` / `read()`
   (`CameraFrame`; `msgs.image_from_frame` -> robot_msgs `Image`).
 - Firmware twin: `firmware_twin.FirmwareState` (every control raw) and `step(state, command, dt) -> (state, reply)`;
-  the plant's pose `plant.GimbalPose`.
+  where the gimbal is, `firmware_twin.GimbalPose` (its `GimbalJoints`' positions and the digital zoom).
+- The part outside: `ObsbotPart.read()` (robot_msgs `Image`, bgr8), `settings()`, `camera_info()` (the lens now,
+  through the digital zoom), `status()` / `diagnostics()`.
 - Devices: `driver_obsbot.MATCHES`, `driver_obsbot.discover()` (passive: sysfs + `~/.config/obsbot-net/where`).
 
 ### Configuration
@@ -119,6 +127,10 @@ Zach (2026-12-10): "each thing will have a state, and configuration, and logs an
 - `ObsbotConfig` (frozen) -> `make_camera(config, backend="real" | "firmware_twin")`.
 - `conf_get` / `conf_set` / `conf_table` / `conf_describe` / `conf_menu` by V4L2 name, raw units;
   `msgs.settings_from_controls` / `controls_from_settings` <-> robot_msgs `CameraSettings`.
+- `ObsbotPart.configure(CameraSettings)`: refuses (ValueError, nothing written) what the camera would clamp, round or
+  refuse as inactive, so what reads back is what was asked.
+- The twin's physics plugs: `FirmwareTwin(model=..., scene=...)`, `firmware_twin.set_model` / `set_scene` /
+  `set_gimbal_joints`.
 
 ### Logs
 
@@ -141,7 +153,7 @@ Zach (2026-12-10): "each thing will have a state, and configuration, and logs an
 | device | `/dev/videoN`, found by USB vendor | `twin:<name>`, one simulated device per name |
 | control plane | `V4l2ControlPlane` (ioctl) | `TwinControlPlane`: the **same class** with only `_ioctl`/`open`/`close` replaced; each ioctl is decoded into a frozen command and answered by the pure `firmware_twin.step` from `controls.TINY_4K` |
 | PTZ, image controls, `conf_*`, `apply_controls`, `from_config` | camera.py | the same functions, borrowed (decision 0002) |
-| frames | OpenCV, MJPG/YUYV | the plug (`plant.py`): `SceneRenderer` from the `GimbalPlant`'s pose; stand-ins `TiledScene` and `SlewingGimbal` (120 deg/s), both moving to robot_models |
+| frames | OpenCV, MJPG/YUYV | robot_models' `PinholeCameraModel.render` of the plugged `Scene` from the gimbal's pose, through the firmware's digital zoom and exposure; the gimbal's axes are robot_models `JointModel`s driven by the firmware's slewing (120 deg/s) position loop |
 
 `conf_set(name, value)` takes raw V4L2 units (`v4l2-ctl` units: pan/tilt in device arc-seconds, sign as the
 device has it) and returns what the device holds afterwards. On both backends:
@@ -231,6 +243,8 @@ One record per real decision, in [`docs/peps/`](docs/peps/) (newest first; all o
 | [opencv-python](https://github.com/opencv/opencv-python) | stock | frames (V4L2 capture) and JPEG encoding |
 | [dora-rs](https://github.com/dora-rs/dora) | stock | the always-on network node (0.5.0 exactly) |
 | [robot-msgs](https://github.com/zacharyyamaoka/robot_msgs) | ours | DeviceAddress (discovery), CameraSettings and Image (the camera/rgb contract's messages) |
+| [robot-models-lib](https://github.com/zacharyyamaoka/robot_models) | ours | the firmware twin's physics (PinholeCameraModel, Scene, JointModel), the CAMERA_RGB outside and the shared driver rulers |
+| [like_keras](https://github.com/zacharyyamaoka/like_keras) | ours | rung D3 (dev/docs only): the OBSBOT part as a like_keras component |
 | [v4l-utils (v4l2-ctl, qv4l2)](https://git.linuxtv.org/v4l-utils.git) | stock | the vendor-only checks (D0, D1) and the RobotDx console window |
 <!-- /package-graph:built-on -->
 <!-- --8<-- [end:built-on] -->
