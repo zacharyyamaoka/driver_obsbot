@@ -11,7 +11,9 @@ bam_ws was not edited. The live `obsbot-dataflow.service`, its dataflow, gateway
 | bam_ws source (under `src/core/mdp/agent/sensors/obsbot_ptz_camera/`) | last commit touching it | here | change |
 |---|---|---|---|
 | `src/obsbot_ptz_camera/camera.py` | `3fe5ab651` | `src/driver_obsbot/camera.py` | + controls= argument, conf_* methods, apply_controls, from_config (applied in open()) |
-| `src/obsbot_ptz_camera/twin.py` | `5df04888d` | `src/driver_obsbot/twin.py` | reworked: the real driver's methods borrowed, TwinControlPlane; constructor = the real one's (decision 0002) |
+| `src/obsbot_ptz_camera/twin.py` | `5df04888d` | `src/driver_obsbot/firmware_twin.py` (`twin.py` is now an alias module) | reworked: the real driver's methods borrowed, TwinControlPlane; constructor = the real one's (decision 0002); then a pure `step` core and the plant plug (decision 0003) |
+| `src/obsbot_ptz_camera/diagnostics.py` | `384c8f65f` | `src/driver_obsbot/diagnostics.py` | lifted in pass 2: module paths; `open_console` starts qv4l2 / guvcview instead of obsbot-viewer (which stayed); `describe(env)`; driver_version `driver_obsbot` |
+| `tests/test_diagnostics.py` | `384c8f65f` | `tests/test_diagnostics.py` | module paths; open_console argv / title / ToolMissing now name qv4l2 / guvcview; the declaration test reads `robotdx/obsbot_ptz_camera.toml` (and checks the live one's name and period); + the D4 test and a guvcview fallback test |
 | `src/obsbot_ptz_camera/v4l2.py` | `3119531cd` | `src/driver_obsbot/v4l2.py` | the 4 fcntl.ioctl calls go through one _ioctl seam (behaviour unchanged) |
 | `src/obsbot_ptz_camera/types.py` | `3fe5ab651` | `src/driver_obsbot/types.py` | renamed only |
 | `src/obsbot_ptz_camera/models.py` | `3fe5ab651` | `src/driver_obsbot/models.py` | renamed only |
@@ -67,10 +69,21 @@ New here: `src/driver_obsbot/controls.py` (the control table + `TwinControlPlane
 | `agent.py` (`obsbot-agent`) | the agent CLI that steers the camera directly and serves the `obsbot-camera` skill; a consumer, and the skill names its path |
 | `audio.py` | the Tiny 4K's microphone through PipeWire: not the camera driver |
 | `glow.py` + `dora/systemd/obsbot-glow.service` | the belt-lamp detector that reads the image topic: an application on top |
-| `diagnostics.py` (RobotDx device plugin `obsbot_ptz_camera`) | registered in io-diagnostics by its bam_ws path and module name, and its `open_console` action launches `obsbot-viewer`, which stayed. The driver's own RobotDx row is the dora check, lifted as `robotdx/dora_obsbot.toml` |
 | `docs/Logs.md` | a prompt transcript, not a fact log |
 | `dora/out/` | dora's generated session files |
-| `tests/test_agent_*`, `test_audio.py`, `test_glow.py`, `test_diagnostics.py`, `test_viewer_*` | tests of the files above |
+| `tests/test_agent_*`, `test_audio.py`, `test_glow.py`, `test_viewer_*` | tests of the files above |
+
+## Tests changed in pass 2 (2026-12-10), and why none was weakened
+
+- `tests/test_package.py::test_make_camera_backends`: asserted `type(...).__name__ == "ObsbotPtzCameraTwin"`. The
+  class is now `FirmwareTwin` (Zach: "its a firmware twin"), so the name check became `type(...) is FirmwareTwin`
+  for both `"firmware_twin"` and the old `"twin"`, plus `ObsbotPtzCameraTwin is FirmwareTwin` and
+  `BACKENDS == ("real", "firmware_twin")`: stricter than before.
+- `tests/conftest.py`: `test_diagnose_on_the_attached_camera_emits_valid_records` (lifted with test_diagnostics.py)
+  joins `HARDWARE_TESTS`: it reads the real /sys and an attached camera's control plane, so it runs only with
+  `DRIVER_OBSBOT_REAL=1`, like every other real test here (in bam_ws it ran whenever a camera was plugged in).
+- `tests/test_diagnostics.py`: see the table above; the obsbot-viewer expectations moved to qv4l2 / guvcview
+  because the action now starts them.
 
 ## Before the live service moves here (a later step)
 
@@ -79,5 +92,8 @@ New here: `src/driver_obsbot/controls.py` (the control table + `TwinControlPlane
   device). Build this package's venv with `dora/setup_venv.sh` (its own `driver-obsbot-venv`), then repoint the unit.
 - Copy `robotdx/dora_obsbot.toml` over io-diagnostics' copy, and point the `obsbot-camera` skill's `obsbot-net`
   path here.
+- The device plugin: copy `robotdx/obsbot_ptz_camera.toml` over io-diagnostics `plugins.d/obsbot_ptz_camera.toml`
+  (same plugin name and period; `command` / `cwd` move from bam_ws to `/home/bam/driver_obsbot`; the console
+  becomes qv4l2, which needs `sudo apt install qv4l2` on the machine the camera is plugged into).
 - Run the real half of the conformance suite once (`DRIVER_OBSBOT_REAL=1`) with the rig free, to verify the
   unverified rows of `controls.TINY_4K`.
