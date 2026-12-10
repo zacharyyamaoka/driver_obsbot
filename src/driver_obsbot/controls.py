@@ -1,9 +1,9 @@
-"""The OBSBOT Tiny 4K's V4L2 control table, and the twin's control plane that answers from it.
+"""The OBSBOT Tiny 4K's V4L2 control table: the data the firmware twin (``firmware_twin.py``) answers from.
 
 Zach (2026-12-10): every driver has "the real thing and a simulated version that behaves the same,
 including setting config and having it accept/reject/update internally as the device does".
 
-So the twin does not re-implement the driver. :class:`TwinControlPlane` IS
+So the twin does not re-implement the driver. ``firmware_twin.TwinControlPlane`` IS
 :class:`~driver_obsbot.v4l2.V4l2ControlPlane`, with only its kernel seam (``_ioctl``, ``open``,
 ``close``) replaced: it answers ``VIDIOC_QUERYCTRL`` / ``G_CTRL`` / ``S_CTRL`` / ``QUERYMENU`` with
 the same packed structs the uvcvideo driver returns for this camera. Clamping, the writable check,
@@ -29,7 +29,7 @@ the driver the kernel's ``EACCES`` path is never reached on either backend.
 
 Values persist in the device across opens and objects (the camera's firmware keeps them across
 unplug: docs/log/Log.md, Finding 1): the twin's state lives per ``device_path`` in
-:mod:`driver_obsbot.twin`, and ``reset_twins()`` is the only way to "factory reset" it.
+:mod:`driver_obsbot.firmware_twin`, and ``reset_twins()`` is the only way to "factory reset" it.
 
 **Where each row comes from** (``ControlSpec.source``; ``verified`` = every number in the row was read
 from the real camera and is on disk). Nothing here was read from a device for this package: no
@@ -39,25 +39,13 @@ from the real camera and is on disk). Nothing here was read from a device for th
 from __future__ import annotations
 
 import errno
-import struct
-import threading
 from dataclasses import dataclass
-from typing import Any
 
 from .v4l2 import (
-    _CONTROL_LAYOUT,
-    _QUERYCTRL_LAYOUT,
-    _QUERYMENU_LAYOUT,
     CONTROL_IDS,
-    V4L2_CTRL_FLAG_INACTIVE,
     V4L2_CTRL_TYPE_BOOLEAN,
     V4L2_CTRL_TYPE_INTEGER,
     V4L2_CTRL_TYPE_MENU,
-    VIDIOC_G_CTRL,
-    VIDIOC_QUERYCTRL,
-    VIDIOC_QUERYMENU,
-    VIDIOC_S_CTRL,
-    V4l2ControlPlane,
 )
 
 INTEGER, BOOLEAN, MENU = V4L2_CTRL_TYPE_INTEGER, V4L2_CTRL_TYPE_BOOLEAN, V4L2_CTRL_TYPE_MENU
@@ -160,7 +148,7 @@ TINY_4K: tuple[ControlSpec, ...] = (
 BY_NAME: dict[str, ControlSpec] = {spec.name: spec for spec in TINY_4K}
 BY_ID: dict[int, ControlSpec] = {spec.control_id: spec for spec in TINY_4K}
 UNVERIFIED: tuple[str, ...] = tuple(spec.name for spec in TINY_4K if not spec.verified)
-#: Controls whose value is the gimbal's pose: the twin keeps them as the pose (twin.py), not as numbers.
+#: Controls whose value is the gimbal's pose: the firmware stores them raw; the plant (plant.py) drives toward them.
 PTZ_CONTROLS = ("pan_absolute", "tilt_absolute", "zoom_absolute")
 #: Masters before the controls they gate: apply_controls writes in this order.
 MASTERS = tuple(dict.fromkeys(spec.master for spec in TINY_4K if spec.master))
@@ -187,98 +175,12 @@ def kernel_write_value(spec: ControlSpec, value: int) -> int:
     return min(max(quantised, spec.minimum), spec.maximum)
 
 
-class TwinControlPlane(V4l2ControlPlane):
-    """:class:`V4l2ControlPlane` against a simulated Tiny 4K instead of ``/dev/video*``.
+def __getattr__(name: str):
+    """``TwinControlPlane`` and ``initial_values`` moved to :mod:`driver_obsbot.firmware_twin` (the kernel seam now
+    calls the firmware twin's pure ``step``); importing them from here still works."""
 
-    ``state`` is the twin device (:class:`driver_obsbot.twin._Device`): a lock, the non-PTZ
-    control values by name (``values``), and the gimbal (``target`` in degrees, device frame after
-    the pan sign). Every object opened on the same device path shares one ``state``, as every
-    process shares the camera's controls.
-    """
+    if name in ("TwinControlPlane", "initial_values"):
+        from . import firmware_twin
 
-    _NEXT_FD = -1000  # a fake descriptor: never a real one, never None (``_require_fd``)
-
-    def __init__(self, device_path: str, state: Any, *, pan_sign: int = -1, tilt_sign: int = 1):
-        super().__init__(device_path)
-        self.state = state
-        self.pan_sign, self.tilt_sign = pan_sign, tilt_sign
-        self._lock: threading.Lock = state.lock
-
-    # ---- the kernel seam --------------------------------------------------------------------------
-    def open(self) -> None:
-        if self._file_descriptor is None:
-            self._file_descriptor = self._NEXT_FD
-
-    def close(self) -> None:
-        self._file_descriptor = None
-
-    def _ioctl(self, request: int, payload: bytes) -> bytes:
-        self._require_fd()
-        with self._lock:
-            if request == VIDIOC_QUERYCTRL:
-                control_id = struct.unpack(_QUERYCTRL_LAYOUT, payload)[0]
-                spec = self._spec(control_id)
-                return struct.pack(_QUERYCTRL_LAYOUT, control_id, spec.control_type,
-                                   spec.driver_name.encode("ascii"), spec.minimum, spec.maximum,
-                                   spec.step, spec.default, self._flags(spec))
-            if request == VIDIOC_QUERYMENU:
-                control_id, index, _, _ = struct.unpack(_QUERYMENU_LAYOUT, payload)
-                spec = self._spec(control_id)
-                label = spec.menu_items.get(index)
-                if spec.control_type != MENU or label is None:
-                    raise OSError(errno.EINVAL, "Invalid argument")
-                return struct.pack(_QUERYMENU_LAYOUT, control_id, index, label.encode("ascii"), 0)
-            if request == VIDIOC_G_CTRL:
-                control_id, _ = struct.unpack(_CONTROL_LAYOUT, payload)
-                return struct.pack(_CONTROL_LAYOUT, control_id, self._value(self._spec(control_id)))
-            if request == VIDIOC_S_CTRL:
-                control_id, value = struct.unpack(_CONTROL_LAYOUT, payload)
-                spec = self._spec(control_id)
-                if self._flags(spec) & V4L2_CTRL_FLAG_INACTIVE:  # uvc_ctrl_is_accessible
-                    raise OSError(errno.EACCES, "Permission denied")
-                self._store(spec, kernel_write_value(spec, value))
-                return payload
-        raise OSError(errno.ENOTTY, "Inappropriate ioctl for device")
-
-    # ---- the device -------------------------------------------------------------------------------
-    @staticmethod
-    def _spec(control_id: int) -> ControlSpec:
-        spec = BY_ID.get(control_id)
-        if spec is None:
-            raise OSError(errno.EINVAL, "Invalid argument")
-        return spec
-
-    def _flags(self, spec: ControlSpec) -> int:
-        if spec.master is None:
-            return 0
-        master = BY_NAME[spec.master]
-        return 0 if self._value(master) == spec.master_manual else V4L2_CTRL_FLAG_INACTIVE
-
-    def _value(self, spec: ControlSpec) -> int:
-        state = self.state
-        if spec.name == "pan_absolute":
-            return round(self.pan_sign * state.target[0] * 3600)
-        if spec.name == "tilt_absolute":
-            return round(self.tilt_sign * state.target[1] * 3600)
-        if spec.name == "zoom_absolute":
-            return round(state.target[2])
-        return state.values.get(spec.name, spec.initial)
-
-    def _store(self, spec: ControlSpec, value: int) -> None:
-        state = self.state
-        if spec.name in PTZ_CONTROLS:
-            state.advance_now()  # integrate the slew so far before the target changes
-            if spec.name == "pan_absolute":
-                state.target[0] = self.pan_sign * value / 3600
-            elif spec.name == "tilt_absolute":
-                state.target[1] = self.tilt_sign * value / 3600
-            else:
-                state.target[2] = float(value)
-            return
-        state.values[spec.name] = value
-
-
-def initial_values() -> dict[str, int]:
-    """The twin's power-up firmware values for every non-PTZ control."""
-
-    return {spec.name: spec.initial for spec in TINY_4K if spec.name not in PTZ_CONTROLS}
+        return getattr(firmware_twin, name)
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

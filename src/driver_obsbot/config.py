@@ -20,8 +20,12 @@ from typing import Any, Literal
 
 from .types import ImageControls, PixelFormat
 
-Backend = Literal["real", "twin"]
-BACKENDS: tuple[str, ...] = ("real", "twin")
+Backend = Literal["real", "firmware_twin", "twin"]
+#: The backends by their names. WHY "firmware_twin" (Zach, 2026-12-10: "its a firmware twin thats the precise name
+#: for this"): the twin copies what runs ON the camera; the gimbal's physics is a plug (plant.py).
+BACKENDS: tuple[str, ...] = ("real", "firmware_twin")
+#: Earlier backend names still accepted, and what they mean now.
+BACKEND_ALIASES: dict[str, str] = {"twin": "firmware_twin"}
 
 #: The real driver's default (camera.NEUTRAL_IMAGE_CONTROLS), repeated so this module stays import-light.
 _NEUTRAL = ImageControls.neutral()
@@ -31,8 +35,8 @@ _NEUTRAL = ImageControls.neutral()
 class ObsbotConfig:
     """How to open one OBSBOT, on either backend.
 
-    - ``device_path``: ``/dev/videoN`` (real), any ``twin:<name>`` (twin), or None for the first
-      OBSBOT found (real) / ``twin:obsbot`` (twin).
+    - ``device_path``: ``/dev/videoN`` (real), any ``twin:<name>`` (firmware twin), or None for the first
+      OBSBOT found (real) / ``twin:obsbot`` (firmware twin).
     - ``width`` / ``height`` / ``pixel_format`` / ``rate_hz``: the stream mode asked for.
     - ``image_controls``: written on every open (the camera's firmware remembers railed values:
       docs/log/Log.md, Finding 1). None leaves the firmware's values alone, as obsbot_node does.
@@ -105,21 +109,22 @@ class _FrozenDict(dict):
 
 
 def make_camera(config: ObsbotConfig | None = None, *, backend: Backend = "real", **twin_only: Any) -> Any:
-    """The camera for ``config`` on ``backend`` ("real" or "twin"), not yet opened.
+    """The camera for ``config`` on ``backend`` ("real" or "firmware_twin"; "twin" still works), not yet opened.
 
     Both answer the same calls (open/close, observe/read, move_to/move_by/center, ptz/limits,
     conf_get/conf_set, ...). ``twin_only`` passes twin-only arguments (``initial_pose``).
     """
 
     config = config or ObsbotConfig()
+    backend = BACKEND_ALIASES.get(backend, backend)
     if backend == "real":
         if twin_only:
             raise TypeError(f"{sorted(twin_only)} are twin-only arguments")
         from .camera import ObsbotPtzCamera
 
         return ObsbotPtzCamera.from_config(config)
-    if backend == "twin":
-        from .twin import ObsbotPtzCameraTwin
+    if backend == "firmware_twin":
+        from .firmware_twin import FirmwareTwin
 
-        return ObsbotPtzCameraTwin(**config.camera_kwargs(), **twin_only)
+        return FirmwareTwin(**config.camera_kwargs(), **twin_only)
     raise ValueError(f"backend must be one of {BACKENDS}, got {backend!r}")

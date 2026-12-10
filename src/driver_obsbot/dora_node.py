@@ -41,7 +41,7 @@ Run by dora (``dora/dataflow.yml``); configuration by environment:
 ``OBSBOT_TAP_DIR``          the Data Recorder tap's directory           tap.DEFAULT_DIR
 ``OBSBOT_TAP_ALWAYS``       1 = write the tap even with no recorder     0
 ``OBSBOT_MOVES_LOG``        the move log (JSON lines)                   ~/.local/share/obsbot-net/moves.jsonl
-``OBSBOT_TWIN``             1 = the twin (twin.py), no camera           0
+``OBSBOT_TWIN``             1 = the firmware twin (firmware_twin.py)    0
 ==========================  =========================================  ===========
 
 WHY 15 fps capture: the node publishes and taps at most 10 Hz, and every captured MJPG frame is
@@ -158,7 +158,7 @@ class CameraService:
         self.config = config or NodeConfig()
         if camera_factory is None:
             if self.config.twin:
-                from .twin import ObsbotPtzCameraTwin as camera_factory
+                from .firmware_twin import FirmwareTwin as camera_factory
             else:
                 from .camera import ObsbotPtzCamera as camera_factory
         self.camera_factory = camera_factory

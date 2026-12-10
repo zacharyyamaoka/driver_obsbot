@@ -49,7 +49,12 @@ def test_config_round_trips_through_a_dict():
 
 
 def test_make_camera_backends():
-    assert type(make_camera(backend="twin")).__name__ == "ObsbotPtzCameraTwin"
+    from driver_obsbot import BACKENDS, FirmwareTwin, ObsbotPtzCameraTwin
+
+    assert BACKENDS == ("real", "firmware_twin")
+    assert type(make_camera(backend="firmware_twin")) is FirmwareTwin
+    assert type(make_camera(backend="twin")) is FirmwareTwin, "the earlier backend name still works"
+    assert ObsbotPtzCameraTwin is FirmwareTwin, "the earlier class name still imports"
     assert type(make_camera(backend="real")).__name__ == "ObsbotPtzCamera"  # constructing opens nothing
     with pytest.raises(ValueError, match="backend"):
         make_camera(backend="sim")
