@@ -4,7 +4,9 @@ Recordings live in docs/evidence/. On 2026-12-10 the only real one is the obsbot
 (obsbot-moves-real-2026-11-15.jsonl: 10 real gimbal moves from bam_ws's live service, 8 of them requested through it;
 it records the pose read back, not the request, so it can show accept-as-is only). A full conf session (tools/record_session.py, replay.PROBES:
 clamps, steps, menu holes, inactive) has not been recorded yet; any docs/evidence/obsbot-session-real-*.jsonl is
-replayed here automatically once it exists.
+replayed automatically once it exists, by robot_models' shared ruler (test_driver_rulers.py,
+``test_recorded_sessions_replay_identically``, through spec.replay_recording: the same ``replay`` on a fresh twin).
+That per-session test lived here until 2026-12-10; it moved there unchanged rather than run twice.
 """
 
 from __future__ import annotations
@@ -15,11 +17,10 @@ import pytest
 
 from driver_obsbot import ObsbotConfig, make_camera
 from driver_obsbot.firmware_twin import reset_twins
-from driver_obsbot.replay import Exchange, exchanges_from_moves_log, read_session, replay, run_exchange
+from driver_obsbot.replay import Exchange, exchanges_from_moves_log, replay, run_exchange
 
 EVIDENCE = Path(__file__).resolve().parents[1] / "docs" / "evidence"
 MOVES = EVIDENCE / "obsbot-moves-real-2026-11-15.jsonl"
-SESSIONS = sorted(EVIDENCE.glob("obsbot-session-real-*.jsonl"))
 
 
 @pytest.fixture
@@ -37,11 +38,6 @@ def test_the_real_move_log_replays_identically_on_the_firmware_twin(twin):
     exchanges = exchanges_from_moves_log(MOVES.read_text().splitlines())
     assert len(exchanges) == 8, "every requested move (op goto) is replayed; the 2 external v4l2 rows are not requests"
     assert replay(exchanges, twin) == []
-
-
-@pytest.mark.parametrize("session", SESSIONS, ids=[path.name for path in SESSIONS])
-def test_a_recorded_conf_session_replays_identically(twin, session):
-    assert replay(read_session(session), twin) == []
 
 
 def test_the_harness_catches_a_wrong_answer(twin):

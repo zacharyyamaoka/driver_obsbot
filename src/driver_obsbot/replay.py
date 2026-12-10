@@ -115,6 +115,55 @@ def exchanges_from_moves_log(lines: Iterable[str]) -> list[Exchange]:
     return found
 
 
+def read_recording(path: Path) -> list[Exchange]:
+    """Any recording in docs/evidence as exchanges: a control session (``Exchange`` rows) or the service's move log
+    (rows with ``from`` / ``to``, read by :func:`exchanges_from_moves_log`)."""
+
+    lines = [line for line in path.read_text().splitlines() if line.strip()]
+    if lines and "to" in json.loads(lines[0]):
+        return exchanges_from_moves_log(lines)
+    return [Exchange.from_dict(json.loads(line)) for line in lines]
+
+
+def doctored(exchanges: Sequence[Exchange]) -> list[Exchange]:
+    """``exchanges`` with the first answer changed to one the device did not give: a refusal recorded as accepted, a
+    value or pose recorded off by a little. The replay must name it (robot_models' DriverRulers holds it red)."""
+
+    changed = list(exchanges)
+    for index, exchange in enumerate(changed):
+        if exchange.error is not None:
+            changed[index] = Exchange(exchange.op, exchange.name, exchange.request, exchange.request, None, None,
+                                      exchange.before)
+        elif isinstance(exchange.reply, dict):
+            changed[index] = Exchange(exchange.op, exchange.name, exchange.request,
+                                      {**exchange.reply, "pan_deg": exchange.reply["pan_deg"] + 0.5}, None, None,
+                                      exchange.before)
+        elif isinstance(exchange.reply, int):
+            changed[index] = Exchange(exchange.op, exchange.name, exchange.request, exchange.reply + 1, None, None,
+                                      exchange.before)
+        else:
+            continue
+        return changed
+    raise ValueError("nothing in this recording has an answer to doctor")
+
+
+def replay_on_firmware_twin(exchanges: Sequence[Exchange], device_path: str = "twin:replay") -> list[str]:
+    """:func:`replay` on a firmware twin fresh from power-up at ``device_path`` (controls only, no stream)."""
+
+    from .config import ObsbotConfig, make_camera
+    from .firmware_twin import reset_twin
+
+    reset_twin(device_path)
+    camera = make_camera(ObsbotConfig(device_path=device_path, mount=None, image_controls=None),
+                         backend="firmware_twin")
+    camera.open_controls()
+    try:
+        return replay(exchanges, camera)
+    finally:
+        camera.close()
+        reset_twin(device_path)
+
+
 #: What tools/record_session.py asks the real camera: each class of answer once or more (accept as is, clamp,
 #: round to the step, menu hole, inactive under its master, unknown name), then reads back. Masters are set to
 #: manual and back inside the list, so the inactive cases are asked in both states.
@@ -158,5 +207,5 @@ PROBES: tuple[Exchange, ...] = (
     Exchange("set", "exposure", 1),
 )
 
-__all__ = ["PROBES", "Exchange", "exchanges_from_moves_log", "read_session", "replay", "run_exchange",
-           "write_session"]
+__all__ = ["PROBES", "Exchange", "doctored", "exchanges_from_moves_log", "read_recording", "read_session", "replay",
+           "replay_on_firmware_twin", "run_exchange", "write_session"]
