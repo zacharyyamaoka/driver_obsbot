@@ -8,8 +8,8 @@ crop; the auto-exposure). What is physics comes from robot_models, plugged in:
 
 - ``model=``: the optics, a robot_models ``PinholeCameraModel`` (default: the family's measured lens,
   :func:`driver_obsbot.optics.pinhole_model`). The firmware's digital zoom scales it (:func:`optics.zoomed`).
-- ``scene=``: what is in front of the lens, a robot_models ``Scene`` (default ``IdealScene``, the test card fixed to
-  the lens; ``robot_models.mujoco_world.MujocoScene`` sees a world, and the gimbal's pose aims it).
+- ``scene=``: what is in front of the lens, a robot_models ``Scene`` (default ``IdealScene``, a test card fixed in
+  the world; ``robot_models.mujoco_world.MujocoScene`` sees a modelled one; either way the gimbal's pose aims it).
 - the gimbal's pan and tilt axes: robot_models ``JointModel`` s (:class:`GimbalJoints`, default
   ``RigidJointModel``), pushed with the torque the firmware's position loop computes (:func:`position_loop_torque`).
 
@@ -309,7 +309,7 @@ def sensor_settings(state: FirmwareState, camera_model: PinholeCameraModel) -> C
 def gimbal_camera_pose(home: Pose | None, pose: GimbalPose) -> Pose | None:
     """The optical frame (x right, y down, z forward) after the gimbal turns from ``home`` (its optical frame at pan =
     tilt = 0, in the scene's world): pan about the optical y axis (positive aims right), then tilt about the turned x
-    axis (positive aims up). ``None`` stays ``None``: a scene fixed to the lens (``IdealScene``) has no world to aim in."""
+    axis (positive aims up). ``None`` stays ``None``: a scene with no world of its own to aim in."""
 
     if home is None:
         return None
@@ -325,7 +325,8 @@ def gimbal_camera_pose(home: Pose | None, pose: GimbalPose) -> Pose | None:
 
 def scene_home(scene: Scene) -> Pose | None:
     """Where the gimbal's home optical frame is in ``scene``'s world: a scene that has a camera of its own
-    (``MujocoScene.camera_pose()``: the MJCF camera is the OBSBOT's base, at pan = tilt = 0), else ``None``."""
+    (``MujocoScene.camera_pose()``: the MJCF camera is the OBSBOT's base, at pan = tilt = 0;
+    ``IdealScene.camera_pose()``: the identity, the card straight ahead), else ``None``."""
 
     home = getattr(scene, "camera_pose", None)
     return home() if callable(home) else None

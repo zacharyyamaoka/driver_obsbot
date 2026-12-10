@@ -20,7 +20,7 @@ requires-python = ">=3.11"
 # physics"): the firmware twin's physics plugs are robot_models' (PinholeCameraModel + Scene for the optics and what is
 # in front of the lens, RigidJointModel for the gimbal's pan and tilt axes) and the part outside (part.py) is its
 # CAMERA_RGB contract. robot_models needs only numpy + robot_msgs, which robot_msgs already brought.
-dependencies = ["robot-msgs>=0.28.0", "robot-models-lib>=0.6.0"]
+dependencies = ["robot-msgs>=0.28.0", "robot-models-lib>=0.7.0"]
 
 [project.optional-dependencies]
 # Frames (the capture plane) and the twin's synthetic frames. Versions: what bam_ws's lock ran on 2026-12-10;
@@ -52,9 +52,10 @@ obsbot = "driver_obsbot"
 # robot-models-lib[mujoco]: the twin seen through a MuJoCo world (MujocoScene) in tests; like-keras[robot]: rung D3, the
 # OBSBOT part as a like_keras component (examples/plot_02_like_keras_component.py). WHY dev/docs only: like_keras wraps
 # this driver's part; the driver never imports it (package_template's driver kind).
-dev = ["pytest>=8", "numpy>=2.2", "opencv-python>=5.0,<6", "robot-models-lib[mujoco]>=0.6.0",
-       # WHY ==3.11.0: robot_models' own test extra freezes it (MujocoScene's mj_multiRay call was proven there).
-       "mujoco==3.11.0", "like-keras[robot]>=0.1.0"]
+# WHY no mujoco pin (2026-12-10): robot_models 0.7.0 fixed the hinge check that broke on mujoco >= 3.17 and tests
+# 3.11 and the newest release, so robot_models' [mujoco] extra picks the version.
+dev = ["pytest>=8", "numpy>=2.2", "opencv-python>=5.0,<6", "robot-models-lib[mujoco]>=0.7.0",
+       "like-keras[robot]>=0.1.0"]
 # WHY pinned majors: every package's site must look the same; bump them here in the template, then `copier update`.
 docs = [
     "mkdocs>=1.6,<2",          # 2.0 drops plugins; stay on 1.x until Zensical
@@ -72,7 +73,7 @@ override-dependencies = ["robot-msgs @ git+https://github.com/zacharyyamaoka/rob
 
 [tool.uv.sources]
 robot-msgs = { git = "https://github.com/zacharyyamaoka/robot_msgs", rev = "57a8121" }  # WHY git, not the local path: CI (docs workflow) has no /home/bam; bump rev with robot_msgs
-robot-models-lib = { git = "https://github.com/zacharyyamaoka/robot_models", rev = "88a7931" }  # WHY git: as above
+robot-models-lib = { git = "https://github.com/zacharyyamaoka/robot_models", rev = "85069a7" }  # WHY git: as above
 like-keras = { git = "https://github.com/zacharyyamaoka/like_keras", rev = "c0a75ad" }  # WHY git: as above (dev/docs only)
 
 [build-system]

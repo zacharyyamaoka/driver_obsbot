@@ -136,16 +136,45 @@ def test_pan_turns_the_optical_frame_right_and_tilt_up():
     assert gimbal_camera_pose(None, GimbalPose(10.0, 0.0, 0.0)) is None
 
 
-def test_the_test_card_is_fixed_to_the_lens_and_reads_robot_models_ramp():
-    camera = _twin("twin:card", initial_pose=PtzState(pan_deg=40.0, tilt_deg=0.0, zoom=0))
+def _frame_at(device: str, pan_deg: float, tilt_deg: float = 0.0) -> numpy.ndarray:
+    camera = _twin(device, initial_pose=PtzState(pan_deg=pan_deg, tilt_deg=tilt_deg, zoom=0))
     try:
-        frame = camera.read()
+        return camera.read().pixels[..., 1]
     finally:
         camera.close()
-    # IdealScene's ramp (rows + cols) / (height + width), at auto exposure's full scale; BGR all equal (grey)
+
+
+def _card_level(home_row: float, home_col: float) -> int:
+    """IdealScene's ramp where the home view draws a point of the card, (row + col) / (height + width) repeating every
+    1, at auto exposure's full scale; independent of the twin (the 64x36 frame: height + width = 100)."""
+    return int(math.floor(math.fmod((home_row + home_col) / 100.0, 1.0) * 255.0 + 0.5))
+
+
+def test_at_home_the_twin_reads_robot_models_ramp_and_a_pan_changes_the_picture():
+    """The default card is world-fixed (robot_models 0.7.0): at pan = tilt = 0 the frame is IdealScene's ramp, byte for
+    byte, and at pan 40 deg it is a different frame. WHY rewritten (2026-12-10): this test asserted the card stayed fixed
+    to the lens at pan 40, the regression from the old TiledScene that robot_models 0.7.0 removed on purpose."""
+
     rows, cols = numpy.mgrid[0:36, 0:64]
-    expected = numpy.floor((rows + cols) / 100.0 * 255.0 + 0.5).astype(numpy.uint8)
-    assert numpy.array_equal(frame.pixels[..., 1], expected)
+    expected_home = numpy.floor((rows + cols) / 100.0 * 255.0 + 0.5).astype(numpy.uint8)
+    assert numpy.array_equal(_frame_at("twin:card-home", 0.0), expected_home)
+    assert not numpy.array_equal(_frame_at("twin:card-panned", 40.0), expected_home)
+
+
+@pytest.mark.parametrize("pan_deg, tilt_deg", [(10.0, 0.0), (-25.0, 0.0), (0.0, 8.0), (15.0, -12.0)])
+def test_turning_the_gimbal_shifts_the_default_picture_by_the_lens_geometry(pan_deg, tilt_deg):
+    """The default twin's picture follows the gimbal (it did with the old TiledScene, then regressed while the card
+    was fixed to the lens). The optical axis (pixel cx, cy = 32, 18) of a camera panned right by pan and tilted up by
+    tilt meets the card plane at x = d tan(pan), y = -d tan(tilt) / cos(pan): where the home view draws that point, at
+    fx = fy = 790.7 * 64 / 1280, is the level the centre pixel must read."""
+
+    focal = 790.7 * 64 / 1280
+    pan, tilt = math.radians(pan_deg), math.radians(tilt_deg)
+    home_col = 32.0 + focal * math.tan(pan)
+    home_row = 18.0 - focal * math.tan(tilt) / math.cos(pan)
+    frame = _frame_at(f"twin:turn{pan_deg}/{tilt_deg}", pan_deg, tilt_deg)
+    assert abs(int(frame[18, 32]) - _card_level(home_row, home_col)) <= 1
+    assert frame[18, 32] != _card_level(18.0, 32.0)  # and it is not the home picture's centre
 
 
 def test_manual_exposure_scales_the_pixels_through_the_models_response():
