@@ -17,10 +17,11 @@ from .firmware_twin import (  # noqa: F401 - re-exported under the earlier modul
     TwinControlPlane,
     _Device,
     reset_twins,
-    set_plant,
+    set_gimbal_joints,
+    set_model,
     set_scene,
     twin_device,
 )
 
 __all__ = ["LIMITS", "SLEW_DEG_PER_S", "TWIN_DEVICE", "ZOOM_PER_S", "FirmwareTwin", "ObsbotPtzCameraTwin",
-           "TwinControlPlane", "reset_twins", "set_plant", "set_scene", "twin_device"]
+           "TwinControlPlane", "reset_twins", "set_gimbal_joints", "set_model", "set_scene", "twin_device"]

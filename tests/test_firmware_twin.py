@@ -20,15 +20,17 @@ from driver_obsbot.firmware_twin import (
     Fault,
     FirmwareState,
     GetControl,
+    GimbalPose,
     MenuEntry,
     QueryControl,
     QueryMenu,
     SetControl,
+    SlewRates,
     commanded_pose,
     power_up,
+    slew_toward,
     step,
 )
-from driver_obsbot.plant import GimbalPose, SlewingGimbal
 from driver_obsbot.v4l2 import CONTROL_IDS, V4L2_CTRL_FLAG_INACTIVE
 
 
@@ -130,9 +132,11 @@ def test_commanded_pose_is_the_raw_value_in_degrees_with_the_model_sign():
     assert commanded_pose(state, pan_sign=-1, tilt_sign=1) == GimbalPose(-10.0, -4.0, 40.0)
 
 
-def test_the_plant_slews_toward_the_target_at_its_rate():
-    plant = SlewingGimbal(pan_tilt_deg_per_s=100.0, zoom_per_s=50.0)
+def test_the_gimbal_slews_toward_the_target_at_its_rate():
+    # WHY renamed (2026-12-10, robot_models PEP 0008): the slew was the "plant" (SlewingGimbal); it is the firmware's
+    # setpoint generator, and the axes under it are robot_models joint models (test_physics_plugs.py).
+    rates = SlewRates(pan_tilt_deg_per_s=100.0, zoom_per_s=50.0)
     target = GimbalPose(30.0, -10.0, 100.0)
-    pose = plant.step(GimbalPose(0.0, 0.0, 0.0), target, 0.1)
+    pose = slew_toward(GimbalPose(0.0, 0.0, 0.0), target, 0.1, rates)
     assert pose == GimbalPose(10.0, -10.0, 5.0)
-    assert plant.step(pose, target, 10.0) == target
+    assert slew_toward(pose, target, 10.0, rates) == target

@@ -27,16 +27,26 @@ with each other by up to 5 %, which bounds how well any one scale can fit).
 Pan and tilt are treated as independent rotations about the optical centre,
 which is exact at the image centre and good to a few percent at the edges --
 plenty for "aim where I clicked", not a calibration for visual servoing.
+
+The pinhole itself is robot_models' (:func:`pinhole_model` returns a ``PinholeCameraModel``): this module keeps only
+what is the OBSBOT's own, the measured focal length and how the digital zoom scales it. WHY (robot_models PEP 0008,
+"a twin copies software, a model approximates physics"): the optics are a model and live in robot_models; the zoom is
+a crop the camera's firmware makes (:func:`zoomed`), so the firmware twin applies it to the model it was given.
 """
 
 from __future__ import annotations
 
 import math
+from dataclasses import replace
+from typing import TYPE_CHECKING
 
-from .models import OBSBOT, REFERENCE_WIDTH_PX, LensModel  # noqa: F401 (re-exported)
+from .families import OBSBOT, REFERENCE_WIDTH_PX, LensModel  # noqa: F401 (re-exported)
+
+if TYPE_CHECKING:  # robot_models is imported where a pinhole is built, so ``import driver_obsbot.optics`` stays stdlib
+    from robot_models.sensors.camera_model import PinholeCameraModel
 
 #: The Tiny 4K numbers above, kept as names for existing callers; the source of
-#: truth per camera is :data:`driver_obsbot.models.MODELS`.
+#: truth per camera is :data:`driver_obsbot.families.FAMILIES`.
 FOCAL_PX_AT_ZOOM_0 = OBSBOT.lens.focal_x_px
 MAGNIFICATION_PER_ZOOM_STEP = OBSBOT.lens.magnification_per_zoom_step
 
@@ -57,7 +67,7 @@ def focal_lengths_px(
     scales from, when it differs from the picture's: a picture turned 90 deg by
     the mount (:mod:`.mount`) is as wide as the device frame is tall, but its
     pixels are the same size. Default: ``frame_width``. Pass ``lens`` already
-    :meth:`~driver_obsbot.models.LensModel.turned` for such a picture.
+    :meth:`~driver_obsbot.families.LensModel.turned` for such a picture.
     """
 
     return lens.focal_lengths_px(zoom, frame_width, focal_width=focal_width)
@@ -125,3 +135,41 @@ def pixel_for_offset_deg(
         frame_width / 2.0 + focal_x * math.tan(math.radians(pan_deg)),
         frame_height / 2.0 - focal_y * math.tan(math.radians(tilt_deg)),
     )
+
+
+def pinhole_model(width: int, height: int, *, zoom: float = 0.0, lens: LensModel = OBSBOT.lens) -> PinholeCameraModel:
+    """robot_models' ``PinholeCameraModel`` of a ``width`` x ``height`` picture at ``zoom``: the measured focal
+    lengths (:meth:`LensModel.focal_lengths_px`), the principal point at the centre, no distortion (none measured).
+
+    >>> pinhole_model(1280, 720).fx
+    790.7
+    """
+
+    from robot_models.sensors.camera_model import PinholeCameraModel
+
+    focal_x, focal_y = lens.focal_lengths_px(zoom, width)
+    return PinholeCameraModel(width=int(width), height=int(height), fx=focal_x, fy=focal_y, cx=width / 2.0,
+                              cy=height / 2.0)
+
+
+def at_size(model: PinholeCameraModel, width: int, height: int) -> PinholeCameraModel:
+    """``model`` resampled to a ``width`` x ``height`` stream mode: every mode is the same sensor area resampled
+    (:data:`REFERENCE_WIDTH_PX`), so the intrinsics scale with the size, per axis."""
+
+    if (model.width, model.height) == (width, height):
+        return model
+    scale_x, scale_y = width / model.width, height / model.height
+    return replace(model, width=int(width), height=int(height), fx=model.fx * scale_x, fy=model.fy * scale_y,
+                   cx=model.cx * scale_x, cy=model.cy * scale_y)
+
+
+def zoomed(model: PinholeCameraModel, zoom: float, *, lens: LensModel = OBSBOT.lens) -> PinholeCameraModel:
+    """``model`` (the lens at the widest zoom) through the camera's digital zoom: a centred crop of the sensor scaled
+    back to the frame, so the focal lengths grow by :meth:`LensModel.magnification` and the centre stays put."""
+
+    magnify = lens.magnification(zoom)
+    if magnify == 1.0:
+        return model
+    return replace(model, fx=model.fx * magnify, fy=model.fy * magnify,
+                   cx=model.width / 2.0 + (model.cx - model.width / 2.0) * magnify,
+                   cy=model.height / 2.0 + (model.cy - model.height / 2.0) * magnify)

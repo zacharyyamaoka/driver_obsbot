@@ -148,7 +148,7 @@ TINY_4K: tuple[ControlSpec, ...] = (
 BY_NAME: dict[str, ControlSpec] = {spec.name: spec for spec in TINY_4K}
 BY_ID: dict[int, ControlSpec] = {spec.control_id: spec for spec in TINY_4K}
 UNVERIFIED: tuple[str, ...] = tuple(spec.name for spec in TINY_4K if not spec.verified)
-#: Controls whose value is the gimbal's pose: the firmware stores them raw; the plant (plant.py) drives toward them.
+#: Controls whose value is the gimbal's pose: the firmware stores them raw; the firmware's gimbal loop (firmware_twin.slew_toward) drives the joints toward them.
 PTZ_CONTROLS = ("pan_absolute", "tilt_absolute", "zoom_absolute")
 #: Masters before the controls they gate: apply_controls writes in this order.
 MASTERS = tuple(dict.fromkeys(spec.master for spec in TINY_4K if spec.master))

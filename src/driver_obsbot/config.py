@@ -22,7 +22,8 @@ from .types import ImageControls, PixelFormat
 
 Backend = Literal["real", "firmware_twin", "twin"]
 #: The backends by their names. WHY "firmware_twin" (Zach, 2026-12-10: "its a firmware twin thats the precise name
-#: for this"): the twin copies what runs ON the camera; the gimbal's physics is a plug (plant.py).
+#: for this"): the twin copies what runs ON the camera; the physics under it (the optics, the scene, the gimbal's
+#: axes) are robot_models' models, plugged in (firmware_twin.py).
 BACKENDS: tuple[str, ...] = ("real", "firmware_twin")
 #: Earlier backend names still accepted, and what they mean now.
 BACKEND_ALIASES: dict[str, str] = {"twin": "firmware_twin"}
@@ -112,7 +113,8 @@ def make_camera(config: ObsbotConfig | None = None, *, backend: Backend = "real"
     """The camera for ``config`` on ``backend`` ("real" or "firmware_twin"; "twin" still works), not yet opened.
 
     Both answer the same calls (open/close, observe/read, move_to/move_by/center, ptz/limits,
-    conf_get/conf_set, ...). ``twin_only`` passes twin-only arguments (``initial_pose``).
+    conf_get/conf_set, ...). ``twin_only`` passes twin-only arguments (``initial_pose``; ``model`` / ``scene``, the
+    robot_models physics plugs).
     """
 
     config = config or ObsbotConfig()

@@ -1,9 +1,17 @@
 """The OBSBOT's firmware twin: what runs ON the camera, as a pure step function, under the real driver's API.
 
-Zach (2026-12-10): "agreed its a firmware twin thats the precise name for this". The twin copies what the device
-itself does with a request: the uvcvideo control layer and the camera's PTZ firmware (the control table, clamp and
-step, menu holes, controls inactive under an automatic master, values that persist across opens). What the gimbal
-then does in the world (its slew) and what the lens sees are physics, behind the plug in :mod:`driver_obsbot.plant`.
+Zach (2026-12-10): "agreed its a firmware twin thats the precise name for this", and "a twin copies software, a model
+approximates physics" (robot_models PEP 0008). The twin copies what the device itself does with a request: the
+uvcvideo control layer and the camera's firmware (the control table, clamp and step, menu holes, controls inactive
+under an automatic master, values that persist across opens; the gimbal's slewing position loop; the digital zoom
+crop; the auto-exposure). What is physics comes from robot_models, plugged in:
+
+- ``model=``: the optics, a robot_models ``PinholeCameraModel`` (default: the family's measured lens,
+  :func:`driver_obsbot.optics.pinhole_model`). The firmware's digital zoom scales it (:func:`optics.zoomed`).
+- ``scene=``: what is in front of the lens, a robot_models ``Scene`` (default ``IdealScene``, the test card fixed to
+  the lens; ``robot_models.mujoco_world.MujocoScene`` sees a world, and the gimbal's pose aims it).
+- the gimbal's pan and tilt axes: robot_models ``JointModel`` s (:class:`GimbalJoints`, default
+  ``RigidJointModel``), pushed with the torque the firmware's position loop computes (:func:`position_loop_torque`).
 
 Three layers, inside out:
 
@@ -19,26 +27,33 @@ Three layers, inside out:
    real driver's constructor, methods and errors, the PTZ/conf/image-control methods borrowed from
    :class:`~driver_obsbot.camera.ObsbotPtzCamera`, frames from the plugged-in scene.
 
-One simulated device per ``device_path`` (``twin:<name>``) holds the firmware state and the plant's pose; every
-object opened on the same path shares it, as every process shares one camera's controls.
+One simulated device per ``device_path`` (``twin:<name>``) holds the firmware state, the gimbal's joints and the plugs;
+every object opened on the same path shares it, as every process shares one camera's controls.
 """
 
 from __future__ import annotations
 
 import errno
+import math
 import struct
 import threading
 import time
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from types import MappingProxyType
 from typing import Any, Union
 
+import numpy
+from robot_models.joint_model import JointModel, RigidJointModel
+from robot_models.sensors.camera_model import IdealScene, PinholeCameraModel, Scene
+from robot_msgs.geometry import Pose
+from robot_msgs.sensor import CameraSettings
+
 from .camera import DEFAULT_WARMUP_FRAMES, NEUTRAL_IMAGE_CONTROLS, ObsbotPtzCamera, check_control_names
 from .controls import BY_ID, MENU, TINY_4K, ControlSpec, kernel_write_value
-from .models import OBSBOT, PtzModel
+from .families import OBSBOT, CameraFamily
 from .mount import IDENTITY, CameraMount
-from .plant import GimbalPlant, GimbalPose, SceneRenderer, SlewingGimbal, TiledScene
+from .optics import at_size, pinhole_model, zoomed
 from .types import CameraFrame, CameraObservation, ImageControls, PixelFormat, PtzLimits, PtzState
 from .v4l2 import (
     _CONTROL_LAYOUT,
@@ -145,6 +160,16 @@ class Fault:
 
 Reply = Union[ControlInfo, ControlValue, MenuEntry, Fault]
 
+
+@dataclass(frozen=True)
+class GimbalPose:
+    """Where the gimbal points: degrees, positive pan aims RIGHT, positive tilt aims UP (the driver's convention,
+    after the device sign); ``zoom`` in the device's 0..100 units, continuous while it moves."""
+
+    pan_deg: float
+    tilt_deg: float
+    zoom: float
+
 _EINVAL = Fault(errno.EINVAL, "Invalid argument")
 _BY_NAME_TABLE: dict[str, ControlSpec] = {spec.name: spec for spec in TINY_4K}
 
@@ -165,7 +190,7 @@ def step(state: FirmwareState, command: Command, dt: float = 0.0) -> tuple[Firmw
     """The camera's answer to one control request, and its firmware afterwards. Pure.
 
     ``dt`` is accepted for the common twin signature; the OBSBOT's control layer has no time-dependent loop (the
-    gimbal's motion is the plant's, :mod:`driver_obsbot.plant`). The rules are uvcvideo's (Linux 6.8
+    gimbal's loop is :func:`slew_toward` + :func:`position_loop_torque`). The rules are uvcvideo's (Linux 6.8
     ``uvc_ctrl.c``; controls.py cites each): inactive -> ``EACCES``; menu outside its range -> ``ERANGE``, a hole
     -> ``EINVAL``; integer -> rounded to the step from the minimum, then clamped; boolean -> 0..1.
     """
@@ -215,28 +240,159 @@ def with_commanded_pose(state: FirmwareState, pose: GimbalPose, *, pan_sign: int
     return FirmwareState(values)
 
 
+# ------------------------------------------------------------------------- the gimbal's firmware loop, pure
+
+@dataclass(frozen=True)
+class SlewRates:
+    """How fast the firmware moves its setpoint toward the commanded pose: pan/tilt in degrees per second, the digital
+    zoom in zoom units per second. WHY these numbers: the twin's long-standing defaults (DATASHEET.md has no measured
+    slew rate); a measured rate replaces them here, nowhere else."""
+
+    pan_tilt_deg_per_s: float = 120.0
+    zoom_per_s: float = 200.0
+
+
+def _toward(value: float, goal: float, rate: float, dt: float) -> float:
+    reach = rate * dt
+    return goal if abs(goal - value) <= reach else value + reach * (1 if goal > value else -1)
+
+
+def slew_toward(setpoint: GimbalPose, target: GimbalPose, dt: float, rates: SlewRates = SlewRates()) -> GimbalPose:
+    """The firmware's setpoint ``dt`` seconds later: each axis moves toward ``target`` at its rate, independently.
+    Pure. The zoom is a crop the firmware makes, so its setpoint IS the zoom (no physics under it)."""
+
+    dt = max(0.0, dt)
+    return GimbalPose(pan_deg=_toward(setpoint.pan_deg, target.pan_deg, rates.pan_tilt_deg_per_s, dt),
+                      tilt_deg=_toward(setpoint.tilt_deg, target.tilt_deg, rates.pan_tilt_deg_per_s, dt),
+                      zoom=_toward(setpoint.zoom, target.zoom, rates.zoom_per_s, dt))
+
+
+#: The inertia the firmware's position loop is tuned for (kg m^2, at the axis). WHY robot_models' RigidJointModel
+#: default: the Tiny 4K's motors and loop are not measured; with the default joint the loop lands the axis on the
+#: setpoint every tick (the twin's earlier constant-rate slew, unchanged), and a heavier or frictional joint model
+#: shows the lag it would cause.
+LOOP_INERTIA_KG_M2 = 0.01
+
+
+def position_loop_torque(position_rad: float, velocity_rad_s: float, setpoint_rad: float, dt_s: float,
+                         inertia_kg_m2: float = LOOP_INERTIA_KG_M2) -> float:
+    """The torque the firmware's position loop applies for one tick of ``dt_s``: a deadbeat law for a rigid axis of
+    ``inertia_kg_m2`` (semi-implicit, as robot_models' rigid joint integrates), so that axis reaches ``setpoint_rad``
+    at the end of the tick and arrives with the velocity that got it there. Pure; 0 for a tick of no time."""
+
+    if dt_s <= 0.0:
+        return 0.0
+    wanted_velocity = (setpoint_rad - position_rad) / dt_s
+    return inertia_kg_m2 * (wanted_velocity - velocity_rad_s) / dt_s
+
+
+# ------------------------------------------------------------------- the firmware's auto exposure and sensor read-out
+
+AUTO_EXPOSURE_MANUAL = 1  # the Tiny 4K's menu: 1 Manual Mode, 3 Aperture Priority Mode (controls.TINY_4K)
+EXPOSURE_UNIT_S = 100e-6  # V4L2 exposure_time_absolute counts
+
+
+def sensor_settings(state: FirmwareState, camera_model: PinholeCameraModel) -> CameraSettings:
+    """The exposure the sensor integrates with under ``state``. Manual exposure: ``exposure_time_absolute`` (100 us
+    counts). Aperture priority (the default): the auto-exposure stand-in settles where a radiance of 1 reads full scale
+    (1 / the model's ``exposure_response``). WHY a stand-in: the Tiny 4K's AE loop is not measured. ``gain`` is 0 dB:
+    the device's 1..48 gain has no measured dB scale (msgs.py leaves CameraSettings.gain None for the same reason).
+    Pure."""
+
+    if state.values["auto_exposure"] == AUTO_EXPOSURE_MANUAL:
+        exposure_s = state.values["exposure_time_absolute"] * EXPOSURE_UNIT_S
+    else:
+        exposure_s = 1.0 / camera_model.exposure_response
+    return CameraSettings(exposure_time=exposure_s, gain=0.0)
+
+
+def gimbal_camera_pose(home: Pose | None, pose: GimbalPose) -> Pose | None:
+    """The optical frame (x right, y down, z forward) after the gimbal turns from ``home`` (its optical frame at pan =
+    tilt = 0, in the scene's world): pan about the optical y axis (positive aims right), then tilt about the turned x
+    axis (positive aims up). ``None`` stays ``None``: a scene fixed to the lens (``IdealScene``) has no world to aim in."""
+
+    if home is None:
+        return None
+    pan, tilt = math.radians(pose.pan_deg), math.radians(pose.tilt_deg)
+    pan_rotation = numpy.array([[math.cos(pan), 0.0, math.sin(pan)], [0.0, 1.0, 0.0],
+                                [-math.sin(pan), 0.0, math.cos(pan)]])
+    tilt_rotation = numpy.array([[1.0, 0.0, 0.0], [0.0, math.cos(tilt), -math.sin(tilt)],
+                                 [0.0, math.sin(tilt), math.cos(tilt)]])
+    turn = numpy.eye(4)
+    turn[:3, :3] = pan_rotation @ tilt_rotation
+    return Pose.from_matrix(home.to_matrix() @ turn)
+
+
+def scene_home(scene: Scene) -> Pose | None:
+    """Where the gimbal's home optical frame is in ``scene``'s world: a scene that has a camera of its own
+    (``MujocoScene.camera_pose()``: the MJCF camera is the OBSBOT's base, at pan = tilt = 0), else ``None``."""
+
+    home = getattr(scene, "camera_pose", None)
+    return home() if callable(home) else None
+
+
+def render_pixels(camera_model: PinholeCameraModel, scene: Scene, pose: GimbalPose, state: FirmwareState, *,
+                  family: CameraFamily = OBSBOT) -> numpy.ndarray:
+    """The frame the camera delivers: the model's ideal pixels of ``scene`` through the firmware's digital zoom and its
+    exposure, as read-only BGR uint8 (CameraFrame's order) at the model's size."""
+
+    lens = zoomed(camera_model, pose.zoom, lens=family.lens)
+    render = lens.render(scene, sensor_settings(state, lens), gimbal_camera_pose(scene_home(scene), pose))
+    # render.pixels is already clipped to [0, 1] (PinholeCameraModel.response); + 0.5 then truncation rounds half up
+    pixels = numpy.ascontiguousarray((render.pixels[..., ::-1] * 255.0 + 0.5).astype(numpy.uint8))
+    pixels.setflags(write=False)
+    return pixels
+
+
+@dataclass
+class GimbalJoints:
+    """The gimbal's two physical axes, robot_models ``JointModel`` s in radians (the driver's sign: positive pan aims
+    right, positive tilt aims up). Default: two ``RigidJointModel`` s at robot_models' default inertia."""
+
+    pan: JointModel = field(default_factory=RigidJointModel)
+    tilt: JointModel = field(default_factory=RigidJointModel)
+
+
 # ======================================================================================= the simulated device (state)
 
 
 @dataclass
 class _Device:
-    """One simulated OBSBOT: its firmware (pure state, replaced by ``step``), the plant's pose and the plug-ins.
+    """One simulated OBSBOT: its firmware (pure state, replaced by ``firmware_step``), the firmware's gimbal setpoint,
+    and the physics plugs: the gimbal's ``joints``, the optics (``camera_model``) and the ``scene``.
 
-    ``pan`` / ``tilt`` / ``zoom`` (the plant's pose) and ``target`` (the commanded pose, in degrees) keep the
+    ``pan`` / ``tilt`` / ``zoom`` (where the gimbal is) and ``target`` (the commanded pose, in degrees) keep the
     attribute names the earlier twin had, so callers that place a twin by hand keep working.
     """
 
     firmware: FirmwareState = field(default_factory=power_up)
-    pose: GimbalPose = field(default_factory=lambda: GimbalPose(0.0, 0.0, 0.0))
-    plant: GimbalPlant = field(default_factory=SlewingGimbal)
-    scene: SceneRenderer = field(default_factory=TiledScene)
+    setpoint: GimbalPose = field(default_factory=lambda: GimbalPose(0.0, 0.0, 0.0))
+    joints: GimbalJoints = field(default_factory=GimbalJoints)
+    camera_model: PinholeCameraModel | None = None  # None: the family's measured lens at the stream's size
+    scene: Scene = field(default_factory=IdealScene)
+    rates: SlewRates = field(default_factory=SlewRates)
+    #: The firmware's step (:func:`step`). A test swaps it to prove the rulers notice a twin that ignores commands.
+    firmware_step: Callable[..., tuple[FirmwareState, Reply]] = step
     pan_sign: int = OBSBOT.pan_sign
     tilt_sign: int = OBSBOT.tilt_sign
     last: float = field(default_factory=time.monotonic)
     streamer: int | None = None  # id() of the object holding the stream
     lock: threading.Lock = field(default_factory=threading.Lock)
 
-    # ---- the plant's pose, by axis
+    # ---- where the gimbal is: its joints (physics) and the firmware's zoom crop
+    @property
+    def pose(self) -> GimbalPose:
+        return GimbalPose(math.degrees(self.joints.pan.position_rad), math.degrees(self.joints.tilt.position_rad),
+                          self.setpoint.zoom)
+
+    @pose.setter
+    def pose(self, pose: GimbalPose) -> None:
+        """Place the gimbal at rest at ``pose`` (joints and the firmware's setpoint), as a twin is placed by hand."""
+        for joint, degrees in ((self.joints.pan, pose.pan_deg), (self.joints.tilt, pose.tilt_deg)):
+            joint.position_rad, joint.velocity_rad_s = math.radians(float(degrees)), 0.0
+        self.setpoint = GimbalPose(float(pose.pan_deg), float(pose.tilt_deg), float(pose.zoom))
+
+    # ---- by axis
     @property
     def pan(self) -> float:
         return self.pose.pan_deg
@@ -276,19 +432,24 @@ class _Device:
         self.advance(time.monotonic())
 
     def advance(self, now: float) -> None:
-        """Drive the plant from its last update to ``now`` toward the commanded pose (call with ``lock`` held)."""
+        """Run the gimbal's firmware loop from its last update to ``now`` (call with ``lock`` held): the setpoint slews
+        toward the commanded pose, and each axis's joint model is stepped with the loop's torque."""
 
         dt, self.last = max(0.0, now - self.last), now
+        if dt <= 0.0:
+            return
         target = commanded_pose(self.firmware, pan_sign=self.pan_sign, tilt_sign=self.tilt_sign)
-        self.pose = self.plant.step(self.pose, target, dt)
+        self.setpoint = slew_toward(self.setpoint, target, dt, self.rates)
+        for joint, degrees in ((self.joints.pan, self.setpoint.pan_deg), (self.joints.tilt, self.setpoint.tilt_deg)):
+            joint.step(position_loop_torque(joint.position_rad, joint.velocity_rad_s, math.radians(degrees), dt), dt)
 
     def apply(self, command: Command) -> Reply:
-        """One control request through the pure core (call with ``lock`` held). A PTZ write first integrates the
-        slew so far, so the plant starts its new move from where it really is."""
+        """One control request through the pure core (call with ``lock`` held). A PTZ write first runs the gimbal's
+        loop so far, so the new move starts from where the gimbal really is."""
 
         if isinstance(command, SetControl):
             self.advance_now()
-        self.firmware, reply = step(self.firmware, command)
+        self.firmware, reply = self.firmware_step(self.firmware, command)
         return reply
 
 
@@ -309,24 +470,45 @@ def reset_twins() -> None:
         _DEVICES.clear()
 
 
-def set_plant(plant: GimbalPlant, device_path: str = TWIN_DEVICE) -> None:
-    """Plug a gimbal physics model (robot_models' one, when it exists) into one simulated device."""
+def reset_twin(device_path: str) -> None:
+    """Factory-reset one simulated device (the next open finds it at power-up, gimbal home, default plug-ins)."""
 
-    if not isinstance(plant, GimbalPlant):
-        raise TypeError(f"a plant has step(pose, target, dt) -> pose; got {type(plant).__name__}")
+    with _DEVICES_LOCK:
+        _DEVICES.pop(device_path, None)
+
+
+def set_model(model: PinholeCameraModel, device_path: str = TWIN_DEVICE) -> None:
+    """Plug the optics (a robot_models ``PinholeCameraModel``, the lens at the widest zoom) into one simulated device.
+    Any size: it is resampled to each stream mode (:func:`optics.at_size`)."""
+
+    if not isinstance(model, PinholeCameraModel):
+        raise TypeError(f"the model is a robot_models PinholeCameraModel; got {type(model).__name__}")
     device = twin_device(device_path)
     with device.lock:
-        device.plant = plant
+        device.camera_model = model
 
 
-def set_scene(scene: SceneRenderer, device_path: str = TWIN_DEVICE) -> None:
-    """Plug a scene (what the lens sees from a pose) into one simulated device."""
+def set_scene(scene: Scene, device_path: str = TWIN_DEVICE) -> None:
+    """Plug a scene (robot_models ``Scene``: what is in front of the lens) into one simulated device."""
 
-    if not isinstance(scene, SceneRenderer):
-        raise TypeError(f"a scene has render(pose, width, height) -> pixels; got {type(scene).__name__}")
+    if not isinstance(scene, Scene):
+        raise TypeError(f"a scene has look(camera, camera_pose) -> SceneView (robot_models Scene); "
+                        f"got {type(scene).__name__}")
     device = twin_device(device_path)
     with device.lock:
         device.scene = scene
+
+
+def set_gimbal_joints(joints: GimbalJoints, device_path: str = TWIN_DEVICE) -> None:
+    """Plug the gimbal's pan and tilt axes (robot_models ``JointModel`` s) into one simulated device."""
+
+    for axis in ("pan", "tilt"):
+        if not isinstance(getattr(joints, axis, None), JointModel):
+            raise TypeError(f"the {axis} axis is a robot_models JointModel (position_rad, velocity_rad_s, "
+                            f"step(torque_nm, dt_s)); got {type(getattr(joints, axis, None)).__name__}")
+    device = twin_device(device_path)
+    with device.lock:
+        device.joints = joints
 
 
 # ============================================================================================== 2. the kernel seam
@@ -397,9 +579,9 @@ def _encode(reply: Reply, payload: bytes) -> bytes:
 LIMITS = PtzLimits(pan_min_deg=-130.0, pan_max_deg=130.0, pan_step_deg=1.0,
                    tilt_min_deg=-90.0, tilt_max_deg=90.0, tilt_step_deg=2.0,
                    zoom_min=0, zoom_max=100)
-#: The default plant's rates (plant.SlewingGimbal), kept under their earlier names.
-SLEW_DEG_PER_S = SlewingGimbal.pan_tilt_deg_per_s
-ZOOM_PER_S = SlewingGimbal.zoom_per_s
+#: The firmware's default slew rates (:class:`SlewRates`), kept under their earlier names.
+SLEW_DEG_PER_S = SlewRates.pan_tilt_deg_per_s
+ZOOM_PER_S = SlewRates.zoom_per_s
 
 
 class FirmwareTwin:
@@ -408,7 +590,11 @@ class FirmwareTwin:
 
     Differences, all deliberate: ``mount="auto"`` is the identity mount (the twin never reads this machine's
     mounts.json); ``warmup_frames`` is accepted and not spent (the synthetic stream has no stale buffers);
-    ``initial_pose`` (twin only) places the gimbal at first open.
+    ``initial_pose`` (twin only) places the gimbal at first open; ``model`` / ``scene`` (twin only, robot_models'
+    PinholeCameraModel and Scene) are plugged into the simulated device at open (None keeps what it has).
+
+    WHY ``camera_model`` and not ``model`` for the plugged optics: ``model`` is the real driver's property, the camera
+    family (:mod:`driver_obsbot.families`), and the twin borrows it unchanged.
     """
 
     def __init__(self, device_path: str | None = None, *, width: int = 1920, height: int = 1080,
@@ -416,7 +602,8 @@ class FirmwareTwin:
                  image_controls: ImageControls | None = NEUTRAL_IMAGE_CONTROLS,
                  warmup_frames: int = DEFAULT_WARMUP_FRAMES, mount: CameraMount | None | str = "auto",
                  controls: Mapping[str, int] | None = None,
-                 initial_pose: PtzState | None = None):
+                 initial_pose: PtzState | None = None,
+                 model: PinholeCameraModel | None = None, scene: Scene | None = None):
         # The real driver's argument checks, word for word (camera.py).
         if width <= 0 or height <= 0:
             raise ValueError(f"width and height must be > 0, got {width}x{height}")
@@ -438,11 +625,16 @@ class FirmwareTwin:
         self.device_path: str | None = None
         self._auto_mount = False
         self._mount = mount if isinstance(mount, CameraMount) else IDENTITY
-        self._model: PtzModel = OBSBOT
+        self._model: CameraFamily = OBSBOT
         self._controls: TwinControlPlane | None = None
         self._streaming = False
         self._next_frame = 0.0
         self._initial_pose = initial_pose
+        if model is not None and not isinstance(model, PinholeCameraModel):
+            raise TypeError(f"model is a robot_models PinholeCameraModel; got {type(model).__name__}")
+        if scene is not None and not isinstance(scene, Scene):
+            raise TypeError(f"scene is a robot_models Scene; got {type(scene).__name__}")
+        self._plugged_model, self._plugged_scene = model, scene
 
     # ---- lifecycle (the real driver's) -------------------------------------------------------
     def __enter__(self) -> FirmwareTwin:
@@ -466,8 +658,13 @@ class FirmwareTwin:
         self._controls = TwinControlPlane(self.device_path, self._device(),
                                           pan_sign=self._model.pan_sign, tilt_sign=self._model.tilt_sign)
         self._controls.open()
+        device = self._device()
+        with device.lock:
+            if self._plugged_model is not None:
+                device.camera_model = self._plugged_model
+            if self._plugged_scene is not None:
+                device.scene = self._plugged_scene
         if self._initial_pose is not None:
-            device = self._device()
             pose = GimbalPose(self._initial_pose.pan_deg, self._initial_pose.tilt_deg, float(self._initial_pose.zoom))
             with device.lock:
                 device.pose = pose
@@ -542,7 +739,18 @@ class FirmwareTwin:
     conf_table = ObsbotPtzCamera.__dict__["conf_table"]
     apply_controls = ObsbotPtzCamera.__dict__["apply_controls"]
 
-    # ---- capture: the plant's pose through the plugged-in scene -------------------------------
+    # ---- the optics: the plugged model at this stream's size ----------------------------------
+    @property
+    def camera_model(self) -> PinholeCameraModel:
+        """The optics at the widest zoom, at this object's stream size (``width`` x ``height``, the device frame,
+        before the mount's turn): the plugged robot_models ``PinholeCameraModel``, else the family's measured lens."""
+
+        plugged = self._device().camera_model if self.device_path is not None else self._plugged_model
+        if plugged is None:
+            return pinhole_model(self.width, self.height, lens=self._model.lens)
+        return at_size(plugged, self.width, self.height)
+
+    # ---- capture: the gimbal's pose through the model and the scene ---------------------------
     def read(self, *, with_pose: bool = False) -> CameraFrame:
         if not self._streaming:
             raise RuntimeError("camera is not open; call open() or use it as a context manager")
@@ -551,11 +759,16 @@ class FirmwareTwin:
             time.sleep(self._next_frame - now)
         self._next_frame = max(now, self._next_frame) + 1.0 / self.rate_hz
         device = self._device()
+        camera_model = self.camera_model
         with device.lock:
             device.advance(time.monotonic())
-            pose, scene = device.pose, device.scene
-        width, height = self.frame_size
-        pixels = scene.render(pose, width, height)
+            pose, scene, firmware = device.pose, device.scene, device.firmware
+        pixels = render_pixels(camera_model, scene, pose, firmware, family=self._model)
+        rotation = self._mount.picture_rotation_deg
+        if rotation:  # as the real driver turns the picture for its mount (numpy here: the twin needs no OpenCV)
+            pixels = numpy.ascontiguousarray(numpy.rot90(pixels, k=-(rotation // 90)))
+            pixels.setflags(write=False)
+        height, width = pixels.shape[:2]
         return CameraFrame(pixels=pixels, width=width, height=height, sample_time_s=time.monotonic(),
                            pixel_format="MJPG", ptz=self.ptz if with_pose else None)
 
@@ -580,8 +793,10 @@ def initial_values() -> dict[str, int]:
 
 
 __all__ = [
-    "LIMITS", "TWIN_DEVICE", "Command", "ControlInfo", "ControlValue", "Fault", "FirmwareState", "FirmwareTwin",
-    "GetControl", "MenuEntry", "ObsbotPtzCameraTwin", "QueryControl", "QueryMenu", "Reply", "SetControl",
-    "TwinControlPlane", "commanded_pose", "initial_values", "power_up", "reset_twins", "set_plant", "set_scene",
-    "step", "twin_device", "with_commanded_pose",
+    "LIMITS", "LOOP_INERTIA_KG_M2", "TWIN_DEVICE", "Command", "ControlInfo", "ControlValue", "Fault", "FirmwareState",
+    "FirmwareTwin", "GetControl", "GimbalJoints", "GimbalPose", "MenuEntry", "ObsbotPtzCameraTwin", "QueryControl",
+    "QueryMenu", "Reply", "SetControl", "SlewRates", "TwinControlPlane", "commanded_pose", "gimbal_camera_pose",
+    "initial_values", "position_loop_torque", "power_up", "render_pixels", "reset_twin", "reset_twins", "scene_home",
+    "sensor_settings", "set_gimbal_joints", "set_model", "set_scene", "slew_toward", "step", "twin_device",
+    "with_commanded_pose",
 ]
