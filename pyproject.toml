@@ -5,14 +5,18 @@ description = "OBSBOT PTZ webcam driver: V4L2 controls and frames in, the same A
 readme = "README.md"  # WHY not ../README.md: hatchling refuses a readme outside the project; this one points up
 license = "MIT"
 authors = [{name = "Zach Yamaoka"}]
-# WHY >=3.10, not the template's 3.12: the obsbot-net service venv (dora/setup_venv.sh) is Python 3.11, and
-# driver_obsbot.net runs on whatever Python the Windows camera box has; the bam_ws package said >=3.10.
-requires-python = ">=3.10"
+# WHY >=3.11, not the template's 3.12: the obsbot-net service venv (dora/setup_venv.sh) is Python 3.11. It was
+# >=3.10 (bam_ws's package) until robot_msgs became a dependency (2026-12-10): robot_msgs needs 3.11. The
+# stdlib-only driver_obsbot.net still runs from a copy on an older Python (the Windows camera box).
+requires-python = ">=3.11"
 # WHY .python-version = 3.13: mkdocs-gallery 0.10.4 (its latest, 2024) uses ast.Str, removed in Python 3.14.
 # Lift the pin when it ships a fix, or when the docs move to Zensical.
-# WHY no runtime dependencies: the control plane (pan/tilt/zoom, every V4L2 control) is the kernel's uvcvideo
-# driver through fcntl.ioctl, standard library only. The "vendor SDK" of this camera is the kernel itself.
-dependencies = []
+# WHY one runtime dependency, robot_msgs: the control plane (pan/tilt/zoom, every V4L2 control) is the kernel's
+# uvcvideo driver through fcntl.ioctl, standard library only (the "vendor SDK" of this camera is the kernel
+# itself); robot_msgs is the shared contract every package speaks (DeviceAddress for discovery, CameraSettings and
+# Image for the camera/rgb contract: devices.py, msgs.py). `import driver_obsbot` and driver_obsbot.net still
+# import without it (lazy), so the Windows camera box's CLI needs neither it nor numpy.
+dependencies = ["robot-msgs>=0.28.0"]
 
 [project.optional-dependencies]
 # Frames (the capture plane) and the twin's synthetic frames. Versions: what bam_ws's lock ran on 2026-12-10;
@@ -32,6 +36,8 @@ dora = [
 
 [project.scripts]
 obsbot-net = "driver_obsbot.net.cli:main"
+# The RobotDx (io-diagnostics) plugin: describe | diagnose | act, JSON lines (driver_obsbot.diagnostics).
+driver-obsbot-diagnostics = "driver_obsbot.diagnostics:main"
 
 # robotparts PEP 0008 §3: robotparts.drivers.obsbot resolves through this entry point (robotparts imports
 # nothing from here until it is used).
@@ -39,7 +45,8 @@ obsbot-net = "driver_obsbot.net.cli:main"
 obsbot = "driver_obsbot"
 
 [dependency-groups]
-dev = ["pytest>=8", "numpy>=2.2", "opencv-python>=5.0,<6"]
+# robot-models-lib: test-only, to check that msgs.CONTRACT_KEY is robot_models' camera/rgb contract.
+dev = ["pytest>=8", "numpy>=2.2", "opencv-python>=5.0,<6", "robot-models-lib>=0.4.0"]
 # WHY pinned majors: every package's site must look the same; bump them here in the template, then `copier update`.
 docs = [
     "mkdocs>=1.6,<2",          # 2.0 drops plugins; stay on 1.x until Zensical
@@ -48,6 +55,10 @@ docs = [
     "mkdocs-gallery>=0.10",
     "pillow>=11",              # mkdocs-gallery makes the card thumbnails with it
 ]
+
+[tool.uv.sources]
+robot-msgs = { path = "/home/bam/robot_msgs", editable = true }
+robot-models-lib = { path = "/home/bam/robot_models", editable = true }
 
 [build-system]
 requires = ["hatchling"]
@@ -61,4 +72,4 @@ testpaths = ["tests"]
 
 [tool.ruff]
 line-length = 120
-target-version = "py310"
+target-version = "py311"

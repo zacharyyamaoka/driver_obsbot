@@ -42,7 +42,7 @@ class GimbalPlant(Protocol):
 
 @runtime_checkable
 class SceneRenderer(Protocol):
-    """What the camera sees from ``pose``: an (height, width, 3) uint8 RGB array, read-only."""
+    """What the camera sees from ``pose``: an (height, width, 3) uint8 BGR array (CameraFrame's order), read-only."""
 
     def render(self, pose: GimbalPose, width: int, height: int) -> Any: ...
 
