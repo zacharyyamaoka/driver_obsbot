@@ -22,6 +22,13 @@ Two rules of this outside, both the contract's:
 - ``reset`` restarts the stream and writes back the settings the part saw when it opened (every control but pan, tilt
   and zoom). WHY those: the OBSBOT keeps its controls through unplug (docs/log/Log.md), so a reopen alone would keep a
   changed exposure; a reset must not move the gimbal.
+
+``read_only=True`` is the plug-in owner's camera (driver_obsbot_owner, robot_drivers PEP 0006: a plug-in owner reads
+only and never streams on launch): it opens the V4L2 control plane alone (``open_controls``: no VIDIOC_STREAMON, no image
+controls written, so a process that holds the stream keeps it), ``read()`` reads the pose the gimbal holds (pan, tilt,
+zoom: control reads, which raise when the camera stopped answering) and returns an Image with NO pixels (0 x 0, stamped
+now, the pose in meta as a real frame carries it, ``meta["idle"]`` saying why), ``configure`` and every utility but ``check_comms`` are refused, and nothing is ever
+written to the device.
 """
 
 from __future__ import annotations
@@ -51,8 +58,9 @@ class ObsbotPart(PartBase):
     UTILITIES = camera_contract.UTILITIES
 
     def __init__(self, name: str = "obsbot", *, config: ObsbotConfig = DEFAULT_CONFIG,
-                 backend: str = "firmware_twin", **twin_plugs: Any) -> None:
+                 backend: str = "firmware_twin", read_only: bool = False, **twin_plugs: Any) -> None:
         super().__init__(name)
+        self.read_only = bool(read_only)
         self.config = config
         self.backend = BACKEND_ALIASES.get(backend, backend)
         self.simulated = self.backend == "firmware_twin"
@@ -64,7 +72,10 @@ class ObsbotPart(PartBase):
 
     def _open(self) -> Any:
         camera = make_camera(self.config, backend=self.backend, **self._twin_plugs)
-        camera.open()
+        if self.read_only:
+            camera.open_controls()  # WHY: the control plane only; the stream (and any process holding it) is left alone
+        else:
+            camera.open()
         return camera
 
     # ---- the device's controls
@@ -76,6 +87,8 @@ class ObsbotPart(PartBase):
 
     # ---- the stream
     def _read(self) -> Image:
+        if self.read_only:
+            return msgs.idle_image(self.camera.ptz, frame_id=f"{self.name}_optical")
         return msgs.image_from_frame(self.camera.read(with_pose=True), frame_id=f"{self.name}_optical")
 
     def identity(self) -> dict[str, Any]:
@@ -105,6 +118,8 @@ class ObsbotPart(PartBase):
         return msgs.settings_from_controls(self._controls(), frame_rate=self.config.rate_hz, frame_id=self.name)
 
     def _apply(self, changes: dict[str, Any]) -> None:
+        if self.read_only:
+            raise ValueError(f"{self.name!r} is read-only (the plug-in owner's camera): configure it through a writer")
         if "frame_rate" in changes:
             raise ValueError(f"{self.name!r}: frame_rate is the stream mode, chosen at open (ObsbotConfig.rate_hz)")
         writes = msgs.controls_from_settings(CameraSettings(**changes))
@@ -143,6 +158,10 @@ class ObsbotPart(PartBase):
             self.camera.conf_set(name, values[name])
 
     # ---- utilities
+    def utilities(self) -> tuple[Any, ...]:
+        # WHY read-only offers check_comms alone: reset reopens and writes controls back, identify reads a frame
+        return tuple(u for u in self.UTILITIES if u.name == "check_comms") if self.read_only else tuple(self.UTILITIES)
+
     def _reset(self) -> None:
         self.camera.close()
         self.camera = self._open()

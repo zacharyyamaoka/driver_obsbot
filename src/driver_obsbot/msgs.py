@@ -20,7 +20,9 @@ Needs robot_msgs (and numpy, through it).
 
 from __future__ import annotations
 
+import time
 from collections.abc import Mapping
+from typing import Any
 
 from robot_msgs.sensor import CameraSettings, Image
 from robot_msgs.std import Header
@@ -90,6 +92,23 @@ def image_from_frame(frame: CameraFrame, *, frame_id: str = "") -> Image:
                  "ptz.zoom": str(int(frame.ptz.zoom))}
     return Image(data=frame.pixels, encoding="bgr8",
                  header=Header(stamp=frame.sample_time_s, frame_id=frame_id, meta=meta))
+
+
+IDLE = "read-only owner: the control plane answered; no stream was started, so no pixels"
+
+
+def idle_image(ptz: Any, *, frame_id: str = "") -> Image:
+    """What a read-only, idle camera reads (ObsbotPart(read_only=True)): an Image with NO pixels (0 x 0 bgr8), stamped
+    now (epoch), carrying the pose the gimbal holds as ``ptz.*`` like a real frame and ``meta["idle"]`` saying why.
+    WHY an empty Image, not None: the component's heartbeat and RobotDx's state port see a camera that answers, and
+    nobody mistakes it for a picture (it has no pixels)."""
+
+    import numpy  # WHY here: this module imports without numpy (the codec's callers)
+
+    meta = {"idle": IDLE, "ptz.pan_deg": repr(float(ptz.pan_deg)), "ptz.tilt_deg": repr(float(ptz.tilt_deg)),
+            "ptz.zoom": str(int(ptz.zoom))}
+    return Image(data=numpy.zeros((0, 0, 3), numpy.uint8), encoding="bgr8",
+                 header=Header(stamp=time.time(), frame_id=frame_id, meta=meta))
 
 
 def frame_from_image(image: Image) -> CameraFrame:
