@@ -126,9 +126,28 @@ SPEC = DriverSpec(
                                       distortion_model="equidistant"),
 )
 
+def d1_codec() -> Any:
+    """``DriverSpec.messages``: this driver's D1 codec (:func:`driver_obsbot.codec.codec`), or None where robot_drivers
+    (the rulers' package, not a runtime dependency) is not installed.
+
+    WHY optional: the driver's own environment pins a robot_models whose DriverSpec predates ``messages``; the registry's
+    gate runs these rulers with robot_drivers on top (``robot-drivers status --run``), where D1 is judged."""
+
+    try:
+        from .codec import codec  # noqa: PLC0415
+        return codec()
+    except ModuleNotFoundError as missing:
+        if (missing.name or "").split(".")[0] != "robot_drivers":
+            raise
+        return None
+
+
+if "messages" in {field.name for field in dataclasses.fields(DriverSpec)}:
+    SPEC = dataclasses.replace(SPEC, messages=d1_codec())
+
 #: The same driver as its gimbal's seam sees it: one axis behind JOINT_MODEL (tests/test_inner_seams.py runs its rulers).
 GIMBAL_SPEC = dataclasses.replace(SPEC, name="driver_obsbot gimbal", inner=twin_gimbal_axis_part,
                                   inner_contract=JOINT_MODEL, inner_change=None, inner_refused=None)
 
-__all__ = ["EVIDENCE", "GIMBAL_SPEC", "SESSION_GLOB", "SPEC", "ignore_firmware_writes", "ignoring_writes", "real_part",
-           "replay_doctored", "replay_recording", "twin_gimbal_axis_part", "twin_optics_part", "twin_part"]
+__all__ = ["EVIDENCE", "GIMBAL_SPEC", "SESSION_GLOB", "SPEC", "d1_codec", "ignore_firmware_writes", "ignoring_writes",
+           "real_part", "replay_doctored", "replay_recording", "twin_gimbal_axis_part", "twin_optics_part", "twin_part"]

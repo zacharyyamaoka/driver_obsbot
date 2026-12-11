@@ -9,9 +9,9 @@ resolution-markers = [
 
 [manifest]
 overrides = [
-    { name = "like-keras", git = "https://github.com/zacharyyamaoka/like_keras?rev=7f7c62a" },
+    { name = "like-keras", git = "https://github.com/zacharyyamaoka/like_keras?rev=ff10b20" },
     { name = "robot-diagnostics", git = "https://github.com/zacharyyamaoka/robot_diagnostics?rev=ab262db" },
-    { name = "robot-msgs", git = "https://github.com/zacharyyamaoka/robot_msgs?rev=c55e861" },
+    { name = "robot-msgs", git = "https://github.com/zacharyyamaoka/robot_msgs?rev=16db5a1" },
     { name = "robot-state-machine", git = "https://github.com/zacharyyamaoka/robot_state_machine?rev=499fcad" },
 ]
 
@@ -482,13 +482,13 @@ requires-dist = [
     { name = "opencv-python", marker = "extra == 'hardware'", specifier = ">=5.0,<6" },
     { name = "pyarrow", marker = "extra == 'dora'", specifier = ">=19,<23" },
     { name = "robot-models-lib", git = "https://github.com/zacharyyamaoka/robot_models?rev=241e248" },
-    { name = "robot-msgs", git = "https://github.com/zacharyyamaoka/robot_msgs?rev=c55e861" },
+    { name = "robot-msgs", git = "https://github.com/zacharyyamaoka/robot_msgs?rev=16db5a1" },
 ]
 provides-extras = ["hardware", "dora"]
 
 [package.metadata.requires-dev]
 dev = [
-    { name = "like-keras", git = "https://github.com/zacharyyamaoka/like_keras?rev=7f7c62a" },
+    { name = "like-keras", git = "https://github.com/zacharyyamaoka/like_keras?rev=ff10b20" },
     { name = "matplotlib", specifier = ">=3.9" },
     { name = "numpy", specifier = ">=2.2" },
     { name = "opencv-python", specifier = ">=5.0,<6" },
@@ -497,7 +497,7 @@ dev = [
     { name = "robot-models-lib", extras = ["mujoco"], git = "https://github.com/zacharyyamaoka/robot_models?rev=241e248" },
 ]
 dev-public = [
-    { name = "like-keras", git = "https://github.com/zacharyyamaoka/like_keras?rev=7f7c62a" },
+    { name = "like-keras", git = "https://github.com/zacharyyamaoka/like_keras?rev=ff10b20" },
     { name = "matplotlib", specifier = ">=3.9" },
     { name = "numpy", specifier = ">=2.2" },
     { name = "opencv-python", specifier = ">=5.0,<6" },
@@ -785,7 +785,7 @@ wheels = [
 [[package]]
 name = "like-keras"
 version = "0.1.0"
-source = { git = "https://github.com/zacharyyamaoka/like_keras?rev=7f7c62a#7f7c62ac4a131f53f7663d2bbfcf4ac903e403d7" }
+source = { git = "https://github.com/zacharyyamaoka/like_keras?rev=ff10b20#ff10b20cbfc611a6291a40b389e28a58c2fb1a46" }
 
 [[package]]
 name = "markdown"
@@ -1849,8 +1849,8 @@ mujoco = [
 
 [[package]]
 name = "robot-msgs"
-version = "0.34.0"
-source = { git = "https://github.com/zacharyyamaoka/robot_msgs?rev=c55e861#c55e861674b1bf8c81b8863729ad09ec8fd523c0" }
+version = "0.36.0"
+source = { git = "https://github.com/zacharyyamaoka/robot_msgs?rev=16db5a1#16db5a1c817b10f2a5129d770f966b1af6457bb2" }
 dependencies = [
     { name = "dataclass-values" },
     { name = "numpy", version = "2.4.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12'" },
