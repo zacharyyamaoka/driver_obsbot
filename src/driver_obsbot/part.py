@@ -67,8 +67,42 @@ class ObsbotPart(PartBase):
         if twin_plugs and not self.simulated:
             raise TypeError(f"{sorted(twin_plugs)} plug robot_models physics into the firmware twin only")
         self._twin_plugs = dict(twin_plugs)  # model= / scene= (robot_models' physics), usb= (its identity): twin only
-        self.camera = self._open()
-        self._stored = self._image_controls()
+        self._camera: Any = None
+        if self.read_only:
+            self._stored: dict[str, int] | None = None  # WHY: nothing is ever written back; and nothing opens until used
+        else:
+            self.camera = self._open()
+            self._stored = self._image_controls()
+
+    @property
+    def camera(self) -> Any:
+        """The opened camera. A read-only part opens its control plane at the first call that needs it, so building
+        one (``from_device``, a launcher building its deployment) opens nothing."""
+
+        if self._camera is None:
+            if self._closed:
+                raise RuntimeError(f"{self.name!r} is closed")
+            self._camera = self._open()
+        return self._camera
+
+    @camera.setter
+    def camera(self, value: Any) -> None:
+        self._camera = value
+
+    @classmethod
+    def from_device(cls, device: Any, **options: Any) -> ObsbotPart:
+        """The read-only, idle part of the plugged camera ``device`` names (a robot_msgs DeviceAddress, the robot_drivers
+        PEP 0006 name, a USB port, ``/dev/videoN``, a serial, or ``"twin"``): what a plug-in launcher builds. Finds
+        the camera (driver_obsbot.layout, passive and bounded) and opens nothing; raises LookupError when it is not
+        there. ``options`` go to layout() (``timeout_s``, ``seams``)."""
+
+        from .layout import camera_part, layout
+
+        result = layout(device, **options)
+        if not result.children:
+            raise LookupError(result.note)
+        row = result.children[0]
+        return camera_part(*row.args_list, **row.args)
 
     def _open(self) -> Any:
         camera = make_camera(self.config, backend=self.backend, **self._twin_plugs)
@@ -173,7 +207,8 @@ class ObsbotPart(PartBase):
                 "height": int(frame.height), "mean_level": round(float(frame.data.mean()), 2)}
 
     def _close(self) -> None:
-        self.camera.close()
+        if self._camera is not None:
+            self._camera.close()
 
 
 __all__ = ["DEFAULT_CONFIG", "MANUAL", "ObsbotPart"]

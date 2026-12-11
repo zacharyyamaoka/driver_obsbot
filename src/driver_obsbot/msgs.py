@@ -94,7 +94,7 @@ def image_from_frame(frame: CameraFrame, *, frame_id: str = "") -> Image:
                  header=Header(stamp=frame.sample_time_s, frame_id=frame_id, meta=meta))
 
 
-IDLE = "read-only owner: the control plane answered; no stream was started, so no pixels"
+IDLE = "read-only: the control plane answered; no stream was started, so no pixels"
 
 
 def idle_image(ptz: Any, *, frame_id: str = "") -> Image:
@@ -105,7 +105,8 @@ def idle_image(ptz: Any, *, frame_id: str = "") -> Image:
 
     import numpy  # WHY here: this module imports without numpy (the codec's callers)
 
-    meta = {"idle": IDLE, "ptz.pan_deg": repr(float(ptz.pan_deg)), "ptz.tilt_deg": repr(float(ptz.tilt_deg)),
+    # WHY "stream": "idle": the RealSense driver's idle frame says the same (one convention for every idle camera)
+    meta = {"stream": "idle", "idle": IDLE, "ptz.pan_deg": repr(float(ptz.pan_deg)), "ptz.tilt_deg": repr(float(ptz.tilt_deg)),
             "ptz.zoom": str(int(ptz.zoom))}
     return Image(data=numpy.zeros((0, 0, 3), numpy.uint8), encoding="bgr8",
                  header=Header(stamp=time.time(), frame_id=frame_id, meta=meta))

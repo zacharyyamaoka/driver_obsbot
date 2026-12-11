@@ -162,6 +162,15 @@ def camera_part(name: str, *, device: str, backend: str = "real") -> Any:
     return ObsbotPart(name, config=config, backend=backend, read_only=True)
 
 
+def from_device(device: Any, **options: Any) -> Any:
+    """``part = "driver_obsbot:from_device"`` in robot-driver.toml: the read-only, idle ObsbotPart of the plugged camera
+    (``ObsbotPart.from_device``). Opens nothing until the part is first read."""
+
+    from .part import ObsbotPart
+
+    return ObsbotPart.from_device(device, **options)
+
+
 # ------------------------------------------------------------------------------------------------------------ layout
 
 
@@ -216,4 +225,4 @@ if __name__ == "__main__":
 
 
 __all__ = ["CAMERA_PART", "TWIN", "TWIN_ADDRESS", "Child", "Layout", "Seams", "camera_part", "capture_node",
-           "device_key", "layout", "resolve", "to_json"]
+           "device_key", "from_device", "layout", "resolve", "to_json"]

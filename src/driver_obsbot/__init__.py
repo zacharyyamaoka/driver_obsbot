@@ -43,6 +43,7 @@ _EXPORTS: dict[str, str] = {
     "GimbalPose": "firmware_twin",
     "GimbalJoints": "firmware_twin",
     "ObsbotPart": "part",
+    "from_device": "layout",
     "CameraFamily": "families",
     "MATCHES": "devices",
     "discover": "devices",
