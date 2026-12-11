@@ -20,9 +20,9 @@ import numpy
 import pytest
 from robot_models.interfaces.signatures import FreeRunning, SteppedRigidJoint, conforms, joint_model
 from robot_models.joint_model import RigidJointModel
-from robot_msgs.control import JointPhysics
+from robot_msgs.control import JointCommand, JointPhysics
 from robot_msgs.geometry import Pose
-from robot_msgs.sensor import CameraSettings
+from robot_msgs.sensor import CameraSettings, JointState
 
 from driver_obsbot import ObsbotConfig, make_camera
 from driver_obsbot.firmware_twin import (
@@ -121,6 +121,88 @@ def test_placing_the_twin_places_a_stepped_axis_at_rest():
     device.pose = GimbalPose(30.0, -10.0, 40.0)
     assert pan.model.position_rad == pytest.approx(math.radians(30.0)) and pan.model.velocity_rad_s == 0.0
     assert device.pose.pan_deg == pytest.approx(30.0) and device.zoom == 40.0
+
+
+# ---- a plain function IS the contract: its settings are bound when it is plugged (PEP 0013) ------------------------
+_PHYSICS_SEEN: list[JointPhysics] = []
+_PLAIN_JOINTS: dict[tuple[str, JointPhysics], SteppedRigidJoint] = {}
+
+
+def plain_rigid_joint(command: JointCommand, /, *, dt_s: float, physics: JointPhysics) -> JointState:
+    """robot_models' ``joint_model`` signature exactly, as a plain function: the physics arrives on every call (a
+    setting), the joint's motion is kept per joint and physics (a closure would do as well)."""
+    _PHYSICS_SEEN.append(physics)
+    joint = _PLAIN_JOINTS.setdefault((command.joint, physics), SteppedRigidJoint(physics=physics, name=command.joint))
+    return joint(command, dt_s=dt_s)
+
+
+def _drive_pan(device: str, pan: object, **plug: object) -> float:
+    """Plug ``pan``, command 12 deg and return where the twin's gimbal says pan is."""
+    camera = _twin(device)
+    try:
+        set_gimbal_joints(pan=pan, device_path=device, **plug)
+        camera.move_to(pan_deg=12.0)
+        time.sleep(0.2)  # 12 deg at 120 deg/s: 0.1 s
+        camera.read()
+        return twin_device(device).pose.pan_deg
+    finally:
+        camera.close()
+
+
+def test_a_plain_function_with_the_exact_joint_model_signature_conforms():
+    """The verifier's case: the function passes conforms(), so the twin must be able to run it."""
+    assert conforms(plain_rigid_joint, joint_model)
+
+
+@pytest.mark.parametrize("kind", ["plain function", "SteppedRigidJoint"])
+def test_a_plain_function_and_a_stepped_rigid_joint_are_both_gimbal_axes(kind):
+    """Same physics both ways, so the same pose: the function gets its physics bound at plug time, the class at
+    construction."""
+    _PHYSICS_SEEN.clear(), _PLAIN_JOINTS.clear()
+    physics = JointPhysics(inertia_kg_m2=0.01)
+    if kind == "plain function":
+        pan_deg = _drive_pan("twin:plain", plain_rigid_joint, pan_physics=physics)
+        assert _PHYSICS_SEEN and all(seen is physics for seen in _PHYSICS_SEEN), "the bound physics on every tick"
+    else:
+        pan_deg = _drive_pan("twin:stepped-class", SteppedRigidJoint(physics=physics, name="pan"))
+    assert pan_deg == pytest.approx(12.0)
+
+
+def test_the_bound_physics_is_what_moves_a_plain_function_axis():
+    """Friction that holds the joint, bound as the setting, holds the gimbal: the binding reaches the physics."""
+    _PLAIN_JOINTS.clear()
+    held = JointPhysics(inertia_kg_m2=0.01, coulomb_nm=1e9)
+    assert _drive_pan("twin:plain-held", plain_rigid_joint, pan_physics=held) == 0.0
+
+
+def test_the_settings_of_a_bound_plain_function_are_readable():
+    physics = JointPhysics(inertia_kg_m2=0.01)
+    set_gimbal_joints(pan=plain_rigid_joint, pan_physics=physics, device_path="twin:plain-settings")
+    pan_axis, _ = twin_device("twin:plain-settings").gimbal_axes()
+    assert pan_axis.inner.settings() is physics
+
+
+def test_a_plain_function_without_its_physics_is_refused_when_plugged_not_on_its_first_tick():
+    with pytest.raises(TypeError, match=r"pan.*physics.*pan_physics"):
+        set_gimbal_joints(pan=plain_rigid_joint, device_path="twin:unbound")
+    with pytest.raises(TypeError, match=r"tilt.*physics.*tilt_physics"):
+        set_gimbal_joints(tilt=plain_rigid_joint, device_path="twin:unbound")
+    assert isinstance(twin_device("twin:unbound").pan_joint, RigidJointModel), "nothing was plugged"
+
+
+def test_an_unbound_plain_function_set_on_the_device_directly_is_refused_before_it_ticks():
+    device = twin_device("twin:unbound-direct")
+    device.pan_joint = plain_rigid_joint
+    with pytest.raises(TypeError, match=r"pan.*physics"):
+        device.gimbal_axes()
+
+
+def test_physics_for_an_axis_that_already_holds_its_own_is_refused():
+    """A built model (SteppedRigidJoint, a JointModel) took its physics at construction; a second one is ambiguous."""
+    with pytest.raises(TypeError, match="pan.*already"):
+        set_gimbal_joints(pan=_stepped("pan"), pan_physics=JointPhysics(inertia_kg_m2=0.02), device_path="twin:twice")
+    with pytest.raises(TypeError, match="tilt.*already"):
+        set_gimbal_joints(tilt=RigidJointModel(), tilt_physics=JointPhysics(), device_path="twin:twice")
 
 
 def test_what_is_no_joint_model_is_refused_by_axis():

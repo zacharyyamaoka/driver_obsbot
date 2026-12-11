@@ -64,10 +64,10 @@ from typing import Any, NamedTuple, Union
 import numpy
 from robot_models.interfaces.camera_model import CameraModelBehindContract, camera_model_part
 from robot_models.interfaces.joint_model import DEFAULT_PERIOD_S, JointModelBehindContract, joint_model_part
-from robot_models.interfaces.signatures import InnerModel, conforms, joint_model
+from robot_models.interfaces.signatures import CLOCK, InnerModel, conforms, joint_model
 from robot_models.joint_model import JointModel, RigidJointModel
 from robot_models.sensors.camera_model import IdealScene, PinholeCameraModel, Scene
-from robot_msgs.control import JointCommand
+from robot_msgs.control import JointCommand, JointPhysics
 from robot_msgs.geometry import Pose
 from robot_msgs.sensor import CameraSettings, JointState, RgbdFrame
 
@@ -516,6 +516,56 @@ def _is_stepped_joint_model(model: Any) -> bool:
         return False
 
 
+class BoundJointModel:
+    """A plain function with robot_models' ``joint_model`` signature (``fn(command, /, *, dt_s, physics) ->
+    JointState``) with its setting bound: called the stepped way, ``bound(command, dt_s=...)``, it passes the bound
+    ``physics`` on every call. WHY bound here, not refused (robot_models PEP 0013): positional parameters are ports,
+    keyword-only ``dt_s`` the clock, the other keyword-only parameters settings, bound at construction; a plain
+    function IS the inner contract Zach picked ("basically just a function is fine"), so plugging one is binding its
+    settings, the job a class's ``__init__`` does for ``SteppedRigidJoint``. ``.physics`` is where robot_models'
+    ``InnerModel.settings()`` reads it back."""
+
+    def __init__(self, function: Callable[..., JointState], *, physics: JointPhysics, name: str = "joint"):
+        if not isinstance(physics, JointPhysics):
+            raise TypeError(f"the {name} joint's physics setting is a robot_msgs JointPhysics, "
+                            f"got {type(physics).__name__}")
+        self.function, self.physics, self.name = function, physics, name
+
+    def __call__(self, command: JointCommand, /, *, dt_s: float) -> JointState:
+        return self.function(command, dt_s=dt_s, physics=self.physics)
+
+    def __repr__(self) -> str:
+        return f"BoundJointModel({getattr(self.function, '__name__', self.function)!r}, physics={self.physics!r})"
+
+
+def _unbound_settings(model: Any) -> tuple[str, ...]:
+    """The settings a plain ``joint_model`` function still needs on every call: its keyword-only parameters other than
+    the clock with no default. A class instance (``SteppedRigidJoint``) took them in ``__init__``: none."""
+
+    if not inspect.isroutine(model):
+        return ()
+    return tuple(f"{parameter.name}: {getattr(parameter.annotation, '__name__', parameter.annotation)}"
+                 for parameter in inspect.signature(model).parameters.values()
+                 if parameter.kind is parameter.KEYWORD_ONLY and parameter.name != CLOCK
+                 and parameter.default is parameter.empty)
+
+
+def bind_joint_model(model: Any, axis: str, physics: JointPhysics | None) -> Any:
+    """``model`` as the ``axis`` joint with ``physics`` bound: a plain ``joint_model`` function becomes a
+    :class:`BoundJointModel`; no physics leaves the model as it is. A model that already holds its own physics (a
+    ``SteppedRigidJoint``, a ``JointModel``, a part) is refused a second one: which would win is a guess."""
+
+    if physics is None:
+        return model
+    if model is None:
+        raise TypeError(f"{axis}_physics is the setting of the {axis} axis's joint_model function; plug the function "
+                        f"too, set_gimbal_joints({axis}=..., {axis}_physics=...)")
+    if inspect.isroutine(model) and _is_stepped_joint_model(model):
+        return BoundJointModel(model, physics=physics, name=axis)
+    raise TypeError(f"the {axis} axis ({type(model).__name__}) already holds its own physics (built with it); "
+                    f"{axis}_physics binds the setting of a plain joint_model function only")
+
+
 def check_joint_model(model: Any, axis: str) -> None:
     """Refuse what the firmware's loop cannot push on as the ``axis`` joint: a robot_models ``JointModel`` (a
     ``JOINT_MODEL`` part is one too) and a stepped ``joint_model`` callable pass."""
@@ -528,6 +578,15 @@ def check_joint_model(model: Any, axis: str) -> None:
         raise TypeError(f"the {axis} axis is free-running ({type(model).__name__}: write / read on its own clock); the "
                         f"firmware's position loop ticks its joints, so plug the stepped joint model it runs")
     if callable(model) and _is_stepped_joint_model(model):
+        missing = _unbound_settings(model)
+        if missing:
+            # WHY refused here and not on the first tick: conforms() says yes to the bare function, but the loop
+            # passes only the command and dt_s, so the setting would be missing on every call (PEP 0013: settings
+            # are bound at construction). Binding it is one argument away.
+            raise TypeError(f"the {axis} axis is a plain joint_model function ({getattr(model, '__name__', model)}) "
+                            f"with its setting {', '.join(missing)} unbound, and the firmware's loop passes only the "
+                            f"command and dt_s; bind it when plugging: set_gimbal_joints({axis}=..., "
+                            f"{axis}_physics=JointPhysics(...))")
         return
     raise TypeError(f"the {axis} axis is a joint model: a robot_models JointModel (position_rad, velocity_rad_s, "
                     f"step(torque_nm, dt_s)) or a stepped callable with robot_models' joint_model signature "
@@ -543,6 +602,7 @@ def axis_part(joint: Any, name: str) -> GimbalAxis:
         return joint
     if isinstance(joint, JointModel):
         return joint_model_part(joint, name=name)
+    check_joint_model(joint, name)  # WHY: a joint set on the device directly is refused here, not on its first tick
     return SteppedJointAxis(joint, name)
 
 
@@ -776,17 +836,20 @@ def set_scene(scene: Scene, device_path: str = TWIN_DEVICE) -> None:
 
 
 def set_gimbal_joints(joints: GimbalJoints | None = None, device_path: str = TWIN_DEVICE, *, pan: Any = None,
-                      tilt: Any = None) -> None:
+                      tilt: Any = None, pan_physics: JointPhysics | None = None,
+                      tilt_physics: JointPhysics | None = None) -> None:
     """Plug the gimbal's joint models into one simulated device, by axis: ``pan`` and ``tilt`` are each a robot_models
     ``JointModel`` (a ``JOINT_MODEL`` part is one too) or a stepped callable with robot_models' ``joint_model``
-    signature (:func:`check_joint_model`). An axis left out keeps what is plugged. ``joints`` (a :class:`GimbalJoints`)
-    is the deprecated way, both axes at once."""
+    signature (:func:`check_joint_model`). A plain ``joint_model`` function gets its setting here: ``pan_physics`` /
+    ``tilt_physics`` (a robot_msgs ``JointPhysics``), passed on every tick (:class:`BoundJointModel`). An axis left out
+    keeps what is plugged. ``joints`` (a :class:`GimbalJoints`) is the deprecated way, both axes at once."""
 
     if joints is not None:
         warnings.warn(_GIMBAL_JOINTS_DEPRECATED, DeprecationWarning, stacklevel=2)
         pan, tilt = getattr(joints, "pan", None), getattr(joints, "tilt", None)
         check_joint_model(pan, "pan")
         check_joint_model(tilt, "tilt")
+    pan, tilt = bind_joint_model(pan, "pan", pan_physics), bind_joint_model(tilt, "tilt", tilt_physics)
     for axis, model in (("pan", pan), ("tilt", tilt)):
         if model is not None:
             check_joint_model(model, axis)
@@ -1080,10 +1143,12 @@ def initial_values() -> dict[str, int]:
 
 
 __all__ = [
-    "CAMERA_PART_NAME", "LIMITS", "LOOP_INERTIA_KG_M2", "TWIN_DEVICE", "Command", "ControlInfo", "ControlValue", "Fault",
+    "CAMERA_PART_NAME", "LIMITS", "LOOP_INERTIA_KG_M2", "TWIN_DEVICE", "BoundJointModel", "Command", "ControlInfo",
+    "ControlValue", "Fault",
     "FirmwareState", "FirmwareTwin", "FrameCommand", "GetControl", "GimbalAxis", "GimbalPose", "MenuEntry",
     "ObsbotPtzCameraTwin", "QueryControl", "QueryMenu", "Reply", "SetControl", "SlewRates", "SteppedJointAxis",
-    "TwinControlPlane", "axis_part", "bgr_bytes", "check_joint_model", "commanded_pose", "frame_command",
+    "TwinControlPlane", "axis_part", "bgr_bytes", "bind_joint_model", "check_joint_model", "commanded_pose",
+    "frame_command",
     "gimbal_camera_pose", "initial_values", "lens_pose", "optics_part", "position_loop_torque",
     "power_up", "render_pixels", "reset_twin", "reset_twins", "scene_home",
     "sensor_settings", "set_gimbal_joints", "set_model", "set_scene", "slew_toward", "step", "twin_device",
