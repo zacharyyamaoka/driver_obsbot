@@ -15,6 +15,7 @@ backend = "twin"
 # (discovery.TINY_4K_DESCRIPTOR; docs/log/Log.md 2026-07-28, serial RMOWTHF8091LRU): "Remo Tech Co., Ltd." / "OBSBOT Tiny 4K".
 [[driver.match]]
 key = "usb:3564:fef4"
+contract = "camera/rgb"
 manufacturer = "Remo Tech"
 product = "OBSBOT Tiny 4K"
 part = "driver_obsbot:from_device"  # read-only, idle: control plane only, no stream (docs/peps/0004)
@@ -23,9 +24,11 @@ part = "driver_obsbot:from_device"  # read-only, idle: control plane only, no st
 # families.EMEET_PIXY matches ("emeet pixy"; docs/log/Log.md 2026-12-03). Not plugged in on bam-GPU today: no recording.
 [[driver.match]]
 key = "usb:328f:00c0"
+contract = "camera/rgb"
 product = "EMEET PIXY"
 part = "driver_obsbot:from_device"  # read-only, idle: control plane only, no stream (docs/peps/0004)
 
 # The camera behind its obsbot-net gateway's LAN door (devices.GATEWAY_PORT): any host on TCP 47911.
 [[driver.match]]
 key = "eth::47911"
+contract = "camera/rgb"
