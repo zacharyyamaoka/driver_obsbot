@@ -32,3 +32,14 @@ part = "driver_obsbot:from_device"  # read-only, idle: control plane only, no st
 [[driver.match]]
 key = "eth::47911"
 contract = "camera/rgb"
+
+# D0, vendor only (robot_drivers.vendor_only, a top-level table): `robot-drivers status --run --hardware` runs the V4L2-only script on each
+# camera above that is plugged in, by its capture node. It writes brightness and puts it back, and reads one frame.
+# WHY shares_device: V4L2 allows a second open beside the launcher's owner, which holds the node idle (no stream).
+[[vendor_only]]  # top level, beside [[driver]]: an older robot_drivers' check refuses unknown [[driver]] fields
+driver = "driver_obsbot"
+script = "examples/00_vendor_only.py"
+extra = "hardware"
+args = ["{video}"]
+shares_device = true
+timeout_s = 60
