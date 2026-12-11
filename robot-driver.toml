@@ -1,9 +1,29 @@
 # This driver as robot_drivers' registry reads it (robot_drivers.registry, robot_drivers PEP 0001): facts about this
 # driver live here, in its own repo; the registry only runs the rulers named below and lint-checks this file.
-schema = "robot-driver/1"
+# The [[driver.match]] entries are the devices it claims, as static data (robot_drivers PEP 0005): RobotDx and
+# `robot-drivers match` read them without importing this package; `robot-drivers check` keeps them equal to its
+# discovery MATCHES and replays the recorded devices in tests/data/plugged/.
+schema = "robot-driver/2"
 
 [[driver]]
 name = "driver_obsbot"
 part_types = ["camera/rgb"]
 rulers = "tests/test_driver_rulers.py::TestObsbotRulers"
 backend = "twin"
+
+# The OBSBOT Tiny 4K (devices.OBSBOT_TINY_4K). Strings: the camera's own USB descriptor as read from the real unit
+# (discovery.TINY_4K_DESCRIPTOR; docs/log/Log.md 2026-07-28, serial RMOWTHF8091LRU): "Remo Tech Co., Ltd." / "OBSBOT Tiny 4K".
+[[driver.match]]
+key = "usb:3564:fef4"
+manufacturer = "Remo Tech"
+product = "OBSBOT Tiny 4K"
+
+# The EMEET PIXY (devices.EMEET_PIXY). String: the card name UVC reports from the USB product string, which
+# families.EMEET_PIXY matches ("emeet pixy"; docs/log/Log.md 2026-12-03). Not plugged in on bam-GPU today: no recording.
+[[driver.match]]
+key = "usb:328f:00c0"
+product = "EMEET PIXY"
+
+# The camera behind its obsbot-net gateway's LAN door (devices.GATEWAY_PORT): any host on TCP 47911.
+[[driver.match]]
+key = "eth::47911"
