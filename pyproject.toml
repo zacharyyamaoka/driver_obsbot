@@ -5,10 +5,10 @@ description = "OBSBOT PTZ webcam driver: V4L2 controls and frames in, the same A
 readme = "README.md"  # WHY not ../README.md: hatchling refuses a readme outside the project; this one points up
 license = "MIT"
 authors = [{name = "Zach Yamaoka"}]
-# WHY >=3.11, not the template's 3.12: the obsbot-net service venv (dora/setup_venv.sh) is Python 3.11. It was
-# >=3.10 (bam_ws's package) until robot_msgs became a dependency (2026-12-10): robot_msgs needs 3.11. The
+# WHY >=3.12 (2026-12-11): robot_drivers, a runtime dependency since robot_models PEP 0014, needs 3.12 (it was >=3.11 for
+# the obsbot-net service venv, dora/setup_venv.sh, now built on 3.12 too; >=3.10 before robot_msgs, 2026-12-10). The
 # stdlib-only driver_obsbot.net still runs from a copy on an older Python (the Windows camera box).
-requires-python = ">=3.11"
+requires-python = ">=3.12"
 # WHY .python-version = 3.13: mkdocs-gallery 0.10.4 (its latest, 2024) uses ast.Str, removed in Python 3.14.
 # Lift the pin when it ships a fix, or when the docs move to Zensical.
 # WHY one runtime dependency, robot_msgs: the control plane (pan/tilt/zoom, every V4L2 control) is the kernel's
@@ -20,7 +20,10 @@ requires-python = ">=3.11"
 # physics"): the firmware twin's physics plugs are robot_models' (PinholeCameraModel + Scene for the optics and what is
 # in front of the lens, RigidJointModel for the gimbal's pan and tilt axes) and the part outside (part.py) is its
 # CAMERA_RGB contract. robot_models needs only numpy + robot_msgs, which robot_msgs already brought.
-dependencies = ["robot-msgs>=0.34.0", "robot-models-lib>=0.9.0"]
+# WHY robot-drivers at runtime too (2026-12-11): robot_models PEP 0014 moved the part outsides (CAMERA_RGB, the camera
+# contract, DriverSpec, the driver rulers) to robot_drivers; robot_models keeps the inner physics. As in driver_moteus.
+# robot-msgs >= 0.36.0: robot_drivers imports SwitchCommand (0.35.0); the launched owner crashed on 0.34 (2026-12-11).
+dependencies = ["robot-msgs>=0.36.0", "robot-models-lib>=0.12.0", "robot-drivers>=0.1.0"]
 
 [project.optional-dependencies]
 # Frames (the capture plane) and the twin's synthetic frames. Versions: what bam_ws's lock ran on 2026-12-10;
@@ -58,7 +61,7 @@ obsbot = "driver_obsbot"
 # matplotlib: test_d3_like_keras runs the D3 gallery example, which draws its result.
 # WHY two groups: robot-components is private, so CI without the DEPS_READ_TOKEN secret installs dev-public alone
 # (docs.yml); dev is dev-public plus robot-components, what `uv run --group dev` and every local run use.
-dev-public = ["pytest>=8", "numpy>=2.2", "opencv-python>=5.0,<6", "robot-models-lib[mujoco]>=0.9.0",
+dev-public = ["pytest>=8", "numpy>=2.2", "opencv-python>=5.0,<6", "robot-models-lib[mujoco]>=0.12.0",
               "like-keras>=0.1.0", "matplotlib>=3.9"]
 # The marker: robot_components needs Python 3.12; this package supports 3.11, where test_d3_like_keras skips.
 dev = [{include-group = "dev-public"}, "robot-components; python_version >= '3.12'"]
@@ -80,15 +83,19 @@ docs = [
 # WHY the like-keras, robot-diagnostics and robot-state-machine overrides too: robot_components' own sources are local
 # paths (/home/bam/...) that CI does not have; one git rev each for the whole graph, like-keras the same rev as below.
 override-dependencies = ["robot-msgs @ git+https://github.com/zacharyyamaoka/robot_msgs@16db5a1",
-                         "like-keras @ git+https://github.com/zacharyyamaoka/like_keras@ff10b20",
-                         "robot-diagnostics @ git+https://github.com/zacharyyamaoka/robot_diagnostics@ab262db",
-                         "robot-state-machine @ git+https://github.com/zacharyyamaoka/robot_state_machine@499fcad"]
+                         "like-keras @ git+https://github.com/zacharyyamaoka/like_keras@430d3ba",
+                         "robot-diagnostics @ git+https://github.com/zacharyyamaoka/robot_diagnostics@8aa97cb",
+                         "robot-state-machine @ git+https://github.com/zacharyyamaoka/robot_state_machine@499fcad",
+                         # WHY these two too (2026-12-11): robot_drivers' own sources are local paths; one rev each.
+                         "robot-models-lib @ git+https://github.com/zacharyyamaoka/robot_models@d416fe5",
+                         "robot-components @ git+https://github.com/zacharyyamaoka/robot_components@c5cfeb3"]
 
 [tool.uv.sources]
 robot-msgs = { git = "https://github.com/zacharyyamaoka/robot_msgs", rev = "16db5a1" }  # WHY git, not the local path: CI (docs workflow) has no /home/bam; bump rev with robot_msgs
-robot-models-lib = { git = "https://github.com/zacharyyamaoka/robot_models", rev = "241e248" }  # WHY git: as above
-like-keras = { git = "https://github.com/zacharyyamaoka/like_keras", rev = "ff10b20" }  # WHY git: as above (dev only)
-robot-components = { git = "https://github.com/zacharyyamaoka/robot_components", rev = "d0d32c2" }  # dev only (D3); private: CI needs a read token to fetch it
+robot-models-lib = { git = "https://github.com/zacharyyamaoka/robot_models", rev = "d416fe5" }  # WHY git: as above
+like-keras = { git = "https://github.com/zacharyyamaoka/like_keras", rev = "430d3ba" }  # WHY git: as above (dev only)
+robot-drivers = { git = "https://github.com/zacharyyamaoka/robot_drivers", rev = "a0f43a9" }  # WHY git: as above (the camera contract, DriverSpec, rulers since robot_models PEP 0014)
+robot-components = { git = "https://github.com/zacharyyamaoka/robot_components", rev = "c5cfeb3" }  # dev only (D3); private: CI needs a read token to fetch it
 
 [build-system]
 requires = ["hatchling"]

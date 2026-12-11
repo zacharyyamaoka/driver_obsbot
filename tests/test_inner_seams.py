@@ -19,7 +19,7 @@ import time
 import numpy
 import pytest
 from robot_models.interfaces.camera_model import CAMERA_MODEL, CameraModelPart
-from robot_models.interfaces.driver_rulers import DriverRulers
+from robot_drivers.driver_rulers import DriverRulers
 from robot_models.interfaces.joint_model import JOINT_MODEL, JointModelPart, joint_model_part
 from robot_models.joint_model import RigidJointModel
 from robot_msgs.sensor import JointState, RgbdFrame
@@ -160,3 +160,5 @@ class TestObsbotGimbalInnerRulers(DriverRulers):
     test_recorded_sessions_replay_identically = None
     test_a_doctored_recording_fails_the_replay = None
     test_a_twin_that_ignores_commands_fails_conformance = None
+    test_the_twin_runs_on_the_standard_model = None  # SPEC's (the camera's standard CAMERA_MODEL), run there
+    test_d4_robotdx = None  # the outside again: one part on the like_keras wire, run in test_driver_rulers.py

@@ -13,7 +13,7 @@ HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PKG="$(dirname "$HERE")"
 VENV="${OBSBOT_NET_VENV:-$HOME/.local/share/obsbot-net/driver-obsbot-venv}"
 unset VIRTUAL_ENV
-uv venv --quiet --allow-existing --python 3.11 "$VENV"
+uv venv --quiet --allow-existing --python 3.12 "$VENV"
 uv export --project "$PKG" --frozen --extra dora --no-hashes --no-emit-project --no-header \
   --quiet > "$VENV/requirements.txt"
 uv pip install --quiet --python "$VENV/bin/python" -r "$VENV/requirements.txt"

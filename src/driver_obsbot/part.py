@@ -35,7 +35,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from robot_models.interfaces import camera as camera_contract
+from robot_drivers import camera as camera_contract
 from robot_models.interfaces.base import PartBase
 from robot_msgs.sensor import CameraInfo, CameraSettings, Image
 

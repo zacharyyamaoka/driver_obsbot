@@ -3,7 +3,7 @@
     from driver_obsbot.spec import SPEC
     print(SPEC.case().name, [path.name for path in SPEC.sessions()])
 
-tests/test_driver_rulers.py inherits ``robot_models.interfaces.driver_rulers.DriverRulers`` with this spec and gets the
+tests/test_driver_rulers.py inherits ``robot_drivers.driver_rulers.DriverRulers`` with this spec and gets the
 D2+ rulers every driver shares: the CAMERA_RGB conformance suite on the firmware twin's part, every recorded real
 session replayed identically, a doctored recording held red, and a twin whose firmware ignores its writes held red.
 
@@ -24,9 +24,9 @@ import itertools
 from pathlib import Path
 from typing import Any
 
-from robot_models.interfaces import CAMERA_RGB
+from robot_drivers import CAMERA_RGB
 from robot_models.interfaces.camera_model import CAMERA_MODEL
-from robot_models.interfaces.driver_spec import DriverSpec
+from robot_drivers.driver_spec import DriverSpec
 from robot_models.interfaces.joint_model import JOINT_MODEL
 from robot_models.joint_model import RigidJointModel
 from robot_models.sensors.camera_model import IdealScene

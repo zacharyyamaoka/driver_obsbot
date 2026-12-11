@@ -7,7 +7,7 @@ answers writes without holding them held red. The rulers are robot_models'; noth
 
 from __future__ import annotations
 
-from robot_models.interfaces.driver_rulers import DriverRulers
+from robot_drivers.driver_rulers import DriverRulers
 
 from driver_obsbot.spec import SPEC
 
