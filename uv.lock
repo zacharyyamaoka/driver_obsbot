@@ -8,7 +8,7 @@ resolution-markers = [
 ]
 
 [manifest]
-overrides = [{ name = "robot-msgs", git = "https://github.com/zacharyyamaoka/robot_msgs?rev=55da777" }]
+overrides = [{ name = "robot-msgs", git = "https://github.com/zacharyyamaoka/robot_msgs?rev=c55e861" }]
 
 [[package]]
 name = "babel"
@@ -467,8 +467,8 @@ requires-dist = [
     { name = "opencv-python", marker = "extra == 'dora'", specifier = ">=5.0,<6" },
     { name = "opencv-python", marker = "extra == 'hardware'", specifier = ">=5.0,<6" },
     { name = "pyarrow", marker = "extra == 'dora'", specifier = ">=19,<23" },
-    { name = "robot-models-lib", git = "https://github.com/zacharyyamaoka/robot_models?rev=3f119ae" },
-    { name = "robot-msgs", git = "https://github.com/zacharyyamaoka/robot_msgs?rev=55da777" },
+    { name = "robot-models-lib", git = "https://github.com/zacharyyamaoka/robot_models?rev=241e248" },
+    { name = "robot-msgs", git = "https://github.com/zacharyyamaoka/robot_msgs?rev=c55e861" },
 ]
 provides-extras = ["hardware", "dora"]
 
@@ -479,7 +479,7 @@ dev = [
     { name = "numpy", specifier = ">=2.2" },
     { name = "opencv-python", specifier = ">=5.0,<6" },
     { name = "pytest", specifier = ">=8" },
-    { name = "robot-models-lib", extras = ["mujoco"], git = "https://github.com/zacharyyamaoka/robot_models?rev=3f119ae" },
+    { name = "robot-models-lib", extras = ["mujoco"], git = "https://github.com/zacharyyamaoka/robot_models?rev=241e248" },
 ]
 docs = [
     { name = "like-keras", extras = ["robot"], git = "https://github.com/zacharyyamaoka/like_keras?rev=c0a75ad" },
@@ -1789,8 +1789,8 @@ wheels = [
 
 [[package]]
 name = "robot-models-lib"
-version = "0.8.0"
-source = { git = "https://github.com/zacharyyamaoka/robot_models?rev=3f119ae#3f119ae76315d2da8c4136e19d7e6dea584b3b91" }
+version = "0.9.0"
+source = { git = "https://github.com/zacharyyamaoka/robot_models?rev=241e248#241e248f6fdf249a6bcfc76644e4daaf20023500" }
 dependencies = [
     { name = "numpy", version = "2.4.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12'" },
     { name = "numpy", version = "2.5.5", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
@@ -1804,8 +1804,8 @@ mujoco = [
 
 [[package]]
 name = "robot-msgs"
-version = "0.32.0"
-source = { git = "https://github.com/zacharyyamaoka/robot_msgs?rev=55da777#55da77738bec77a3ce6bc793b2563fb9e561bae0" }
+version = "0.34.0"
+source = { git = "https://github.com/zacharyyamaoka/robot_msgs?rev=c55e861#c55e861674b1bf8c81b8863729ad09ec8fd523c0" }
 dependencies = [
     { name = "dataclass-values" },
     { name = "numpy", version = "2.4.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12'" },

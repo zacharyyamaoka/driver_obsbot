@@ -117,3 +117,32 @@ switch in and out the model and the driver doesn't care". robot_models 0.8.0 (3f
   firmware would measure from the picture on a real camera); a frame costs 0-11 % more than the pre-seam render
   (README, "The twin's frame time"); a gimbal whose model keeps moving at rest (gravity, an oscillating rung) ticks
   every 1 ms of an idle gap on the next frame.
+
+## Amendment 2026-12-10 (latest): no gimbal type; the optics take two ports (robot_models PEP 0013 step 2)
+
+Zach, 2026-12-10, on the inner contract: "a plain function or callable, something going in and something coming out",
+stepped (we drive `dt`) or free-running (its own clock). robot_models 0.9.0 (241e248) read `JOINT_MODEL` and
+`CAMERA_MODEL` off two signatures, `joint_model(command, /, *, dt_s, physics) -> JointState` and
+`camera_model(settings, pose, /, *, dt_s, optics) -> RgbdFrame`, and deprecated robot_msgs `CameraCommand` (robot_msgs
+0.34.0, c55e861). PEP 0013 step 2 says what that means here: "a PTZ camera is two ordinary joint models plus a
+kinematics function to the lens Pose". driver_obsbot on robot_models 0.9.0, robot_msgs 0.34.0:
+
+- **`GimbalJoints` goes.** The device holds two joint models, `pan_joint` and `tilt_joint`, plugged by axis:
+  `set_gimbal_joints(pan=..., tilt=...)` (an axis left out keeps what is plugged). Each is a robot_models `JointModel`,
+  a `JOINT_MODEL` part, or a stepped callable with the `joint_model` signature (`SteppedRigidJoint`, or any class that
+  `conforms`), which the loop pushes through robot_models' `InnerModel` (`firmware_twin.SteppedJointAxis`: one effort
+  `JointCommand` in, the `JointState` it returns read back, every 1 ms tick). `GimbalJoints(...)`,
+  `set_gimbal_joints(GimbalJoints(...))` and `device.joints` still work with a `DeprecationWarning`.
+- **The kinematics is a function**: `firmware_twin.lens_pose(home, pan_rad, tilt_rad) -> Pose | None` (pan about the
+  optical y axis, then tilt about the turned x); `gimbal_camera_pose(home, GimbalPose)` is it with degrees.
+- **The optics get two ports**: `frame_command` returns `FrameCommand(settings, pose)` (a named pair, `CameraSettings`
+  and the lens `Pose` or None) and the twin calls `part.command(settings, pose)`; no `CameraCommand` anywhere (the
+  network protocol's `net.protocol.CameraCommand` is a different class, its JSON, unchanged).
+- **A free-running joint is refused** (`TypeError`, with the reason): the gimbal's position loop is the firmware's,
+  closed once a tick on the joint's state; a joint on its own clock would hold one torque across ticks the loop never
+  saw. Plug the stepped model it runs instead.
+- Kept: the default axes are still `JOINT_MODEL` parts over `RigidJointModel` on the float fast path (`part.step`), so
+  the frame time holds (A/B of the old and new tree on the same robot_models 0.9.0 env, two rounds, load ~25: within the
+  run-to-run spread, 640x360 2.9-4.6 ms, 1280x720 13-18 ms, 1920x1080 34-47 ms CPU; README, "The twin's frame time").
+  A stepped axis costs ~15 us CPU a tick for both axes, ~5 us on the default parts (two messages a tick); the pictures
+  match pixel for pixel (`tests/test_gimbal_joint_models.py`).

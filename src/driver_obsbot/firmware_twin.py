@@ -10,20 +10,24 @@ crop; the auto-exposure). What is physics comes from robot_models, plugged in:
   :func:`driver_obsbot.optics.pinhole_model`). The firmware's digital zoom scales it (:func:`optics.zoomed`).
 - ``scene=``: what is in front of the lens, a robot_models ``Scene`` (default ``IdealScene``, a test card fixed in
   the world; ``robot_models.mujoco_world.MujocoScene`` sees a modelled one; either way the gimbal's pose aims it).
-- the gimbal's pan and tilt axes: robot_models ``JointModel`` s (:class:`GimbalJoints`, default
-  ``RigidJointModel``), pushed with the torque the firmware's position loop computes (:func:`position_loop_torque`).
+- the gimbal's pan and tilt axes: two ordinary joint models, plugged by axis (:func:`set_gimbal_joints`, default
+  ``RigidJointModel``), pushed with the torque the firmware's position loop computes (:func:`position_loop_torque`);
+  :func:`lens_pose` is the kinematics from their two angles to the lens's optical frame. WHY no gimbal type of its own
+  (robot_models PEP 0013 step 2, 2026-12-10): a PTZ camera is two joints and a kinematics function, nothing more.
 
 The twin reaches that physics only through robot_models' INNER contracts (robot_models PEP 0011; this package's PEP
 0003, amended 2026-12-10). Zach, 2026-12-10: "just like there is the contract between the outside world and the model
 there is a contract between the driver and the physics model. That allows us to just switch in and out the model and
 the driver doesn't care". So:
 
-- each gimbal axis is a ``JOINT_MODEL`` part (``joint_model_part``): the loop's torque goes in as effort, one fixed tick
-  of the part's ``period_s`` at a time, and the gimbal's pose is read back as a robot_msgs ``JointState``;
-- the optics are a ``CAMERA_MODEL`` part (``camera_model_part``, holding the scene): the firmware commands a
-  ``CameraCommand`` (the exposure it picked, the pose the gimbal holds) and reads an ``RgbdFrame`` (linear float
-  colour), which it quantises into the BGR bytes the camera sends; the digital zoom reaches it as new optics
-  (``configure(CameraInfo)``).
+- each gimbal axis is a ``JOINT_MODEL`` part (``joint_model_part``), or a stepped callable with robot_models'
+  ``joint_model`` signature (``model(command, /, *, dt_s) -> JointState``, e.g. ``SteppedRigidJoint``, pushed through
+  ``InnerModel``): the loop's torque goes in as effort, one fixed tick of the axis's ``period_s`` at a time, and the
+  gimbal's pose is read back as a robot_msgs ``JointState``;
+- the optics are a ``CAMERA_MODEL`` part (``camera_model_part``, holding the scene): the firmware commands its two
+  ports, the ``CameraSettings`` it picked and the lens ``Pose`` the gimbal holds (:class:`FrameCommand`; no
+  ``CameraCommand`` bundle since robot_models 0.9.0), and reads an ``RgbdFrame`` (linear float colour), which it
+  quantises into the BGR bytes the camera sends; the digital zoom reaches it as new optics (``configure(CameraInfo)``).
 
 Three layers, inside out:
 
@@ -46,22 +50,26 @@ every object opened on the same path shares it, as every process shares one came
 from __future__ import annotations
 
 import errno
+import inspect
 import math
 import struct
 import threading
 import time
+import warnings
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from types import MappingProxyType
-from typing import Any, Union
+from typing import Any, NamedTuple, Union
 
 import numpy
 from robot_models.interfaces.camera_model import CameraModelBehindContract, camera_model_part
-from robot_models.interfaces.joint_model import JointModelBehindContract, joint_model_part
+from robot_models.interfaces.joint_model import DEFAULT_PERIOD_S, JointModelBehindContract, joint_model_part
+from robot_models.interfaces.signatures import InnerModel, conforms, joint_model
 from robot_models.joint_model import JointModel, RigidJointModel
 from robot_models.sensors.camera_model import IdealScene, PinholeCameraModel, Scene
+from robot_msgs.control import JointCommand
 from robot_msgs.geometry import Pose
-from robot_msgs.sensor import CameraCommand, CameraSettings, JointState, RgbdFrame
+from robot_msgs.sensor import CameraSettings, JointState, RgbdFrame
 
 from .camera import DEFAULT_WARMUP_FRAMES, NEUTRAL_IMAGE_CONTROLS, ObsbotPtzCamera, check_control_names
 from .controls import BY_ID, MENU, TINY_4K, ControlSpec, kernel_write_value
@@ -320,14 +328,18 @@ def sensor_settings(state: FirmwareState, camera_model: PinholeCameraModel) -> C
     return CameraSettings(exposure_time=exposure_s, gain=0.0)
 
 
-def gimbal_camera_pose(home: Pose | None, pose: GimbalPose) -> Pose | None:
-    """The optical frame (x right, y down, z forward) after the gimbal turns from ``home`` (its optical frame at pan =
-    tilt = 0, in the scene's world): pan about the optical y axis (positive aims right), then tilt about the turned x
-    axis (positive aims up). ``None`` stays ``None``: a scene with no world of its own to aim in."""
+def lens_pose(home: Pose | None, pan_rad: float, tilt_rad: float) -> Pose | None:
+    """The gimbal's kinematics: the lens's optical frame (x right, y down, z forward) with the pan joint at ``pan_rad``
+    and the tilt joint at ``tilt_rad`` (the driver's sign), from ``home`` (the optical frame at pan = tilt = 0, in the
+    scene's world): pan about the optical y axis (positive aims right), then tilt about the turned x axis (positive
+    aims up). ``None`` stays ``None``: a scene with no world of its own to aim in. Pure.
+
+    WHY a function and not a gimbal type (robot_models PEP 0013 step 2): a PTZ camera is two ordinary joint models
+    plus this, the joints' angles in and the lens Pose out."""
 
     if home is None:
         return None
-    pan, tilt = math.radians(pose.pan_deg), math.radians(pose.tilt_deg)
+    pan, tilt = pan_rad, tilt_rad
     pan_rotation = numpy.array([[math.cos(pan), 0.0, math.sin(pan)], [0.0, 1.0, 0.0],
                                 [-math.sin(pan), 0.0, math.cos(pan)]])
     tilt_rotation = numpy.array([[1.0, 0.0, 0.0], [0.0, math.cos(tilt), -math.sin(tilt)],
@@ -335,6 +347,12 @@ def gimbal_camera_pose(home: Pose | None, pose: GimbalPose) -> Pose | None:
     turn = numpy.eye(4)
     turn[:3, :3] = pan_rotation @ tilt_rotation
     return Pose.from_matrix(home.to_matrix() @ turn)
+
+
+def gimbal_camera_pose(home: Pose | None, pose: GimbalPose) -> Pose | None:
+    """:func:`lens_pose` with the joints' angles read from ``pose`` (degrees); the zoom does not move the lens."""
+
+    return lens_pose(home, math.radians(pose.pan_deg), math.radians(pose.tilt_deg))
 
 
 def scene_home(scene: Scene) -> Pose | None:
@@ -356,11 +374,22 @@ def optics_part(optics: PinholeCameraModel, scene: Scene) -> CameraModelBehindCo
     return camera_model_part(optics, scene, name=CAMERA_PART_NAME)
 
 
-def frame_command(state: FirmwareState, optics: PinholeCameraModel, scene: Scene, pose: GimbalPose) -> CameraCommand:
-    """What the firmware tells the camera model for its next frame: the exposure it integrates with
-    (:func:`sensor_settings`) and where the gimbal holds the optical frame (``None``: the scene's own camera). Pure."""
+class FrameCommand(NamedTuple):
+    """What the firmware tells the optics for one frame: robot_models' ``camera_model`` ports, in order, so
+    ``part.command(*frame_command)`` sends them. WHY two ports and no robot_msgs ``CameraCommand`` (deprecated in
+    robot_msgs 0.34 / robot_models 0.9.0, PEP 0013): Zach, 2026-12-10, the camera model's command is ``CameraSettings``
+    and the pose is its own port."""
 
-    return CameraCommand(settings=sensor_settings(state, optics), pose=gimbal_camera_pose(scene_home(scene), pose))
+    settings: CameraSettings
+    pose: Pose | None  # None: the scene's own camera
+
+
+def frame_command(state: FirmwareState, optics: PinholeCameraModel, scene: Scene, pose: GimbalPose) -> FrameCommand:
+    """What the firmware tells the camera model for its next frame: the exposure it integrates with
+    (:func:`sensor_settings`) and where the gimbal holds the optical frame (:func:`lens_pose`; ``None``: the scene's
+    own camera). Pure."""
+
+    return FrameCommand(sensor_settings(state, optics), gimbal_camera_pose(scene_home(scene), pose))
 
 
 _BYTE_SCALE, _HALF = numpy.float32(255.0), numpy.float32(0.5)
@@ -390,30 +419,134 @@ def render_pixels(camera_model: PinholeCameraModel, scene: Scene, pose: GimbalPo
 
     optics = zoomed(camera_model, pose.zoom, lens=family.lens)
     part = optics_part(optics, scene)
-    part.command(frame_command(state, optics, scene, pose))
+    part.command(*frame_command(state, optics, scene, pose))
     return bgr_bytes(part.read())
+
+
+_GIMBAL_JOINTS_DEPRECATED = ("GimbalJoints is deprecated (driver_obsbot, robot_models PEP 0013 step 2): a PTZ camera is "
+                             "two ordinary joint models; plug them by axis, set_gimbal_joints(pan=..., tilt=...)")
 
 
 @dataclass
 class GimbalJoints:
-    """The gimbal's two physical axes, robot_models ``JointModel`` s in radians (the driver's sign: positive pan aims
-    right, positive tilt aims up). Default: two ``RigidJointModel`` s at robot_models' default inertia. Either axis
-    may also be a ``JOINT_MODEL`` part already (``joint_model_part(...)``): the twin then uses it as is."""
+    """Deprecated: the gimbal's two axes as one bundle. Plug them by axis instead,
+    ``set_gimbal_joints(pan=..., tilt=...)``; the twin's device holds ``pan_joint`` / ``tilt_joint``."""
 
-    pan: JointModel = field(default_factory=RigidJointModel)
-    tilt: JointModel = field(default_factory=RigidJointModel)
+    pan: Any = field(default_factory=RigidJointModel)
+    tilt: Any = field(default_factory=RigidJointModel)
+
+    def __post_init__(self) -> None:
+        warnings.warn(_GIMBAL_JOINTS_DEPRECATED, DeprecationWarning, stacklevel=3)
 
 
-def axis_part(joint: JointModel, name: str) -> JointModelBehindContract:
-    """One gimbal axis behind robot_models' ``JOINT_MODEL``, as the twin builds it: ``joint`` named ``name``, ticking
-    its own period (a MuJoCo joint's world timestep, else robot_models' 1 ms). A part already is used as is."""
+class SteppedJointAxis:
+    """One gimbal axis that is a stepped callable with robot_models' ``joint_model`` signature (``model(command, /, *,
+    dt_s) -> JointState``, e.g. ``SteppedRigidJoint``), seen the way the firmware's loop uses an axis: ``position_rad``
+    / ``velocity_rad_s`` (the latest ``JointState`` it returned; at rest at 0 before its first tick, or where it was
+    placed), ``step(torque_nm, dt_s)`` (one effort ``JointCommand`` pushed through robot_models' ``InnerModel``) and
+    ``read() -> JointState``. Ticks every ``period_s`` (robot_models' JOINT_MODEL default, 1 ms)."""
 
-    if isinstance(joint, JointModelBehindContract):
+    def __init__(self, model: Callable[..., JointState], name: str, period_s: float = DEFAULT_PERIOD_S):
+        self.model, self.name, self.period_s = model, name, period_s
+        self.inner = InnerModel.of(model)
+        self._latest: JointState | None = None
+        self._placed = (0.0, 0.0)
+
+    def _held(self) -> JointModel | None:
+        held = getattr(self.model, "model", None)  # SteppedRigidJoint keeps its RigidJointModel here
+        return held if isinstance(held, JointModel) else None
+
+    def _motion(self) -> tuple[float, float]:
+        if self._latest is not None:
+            return float(self._latest.position[0]), float(self._latest.velocity[0])
+        held = self._held()
+        return (held.position_rad, held.velocity_rad_s) if held is not None else self._placed
+
+    @property
+    def position_rad(self) -> float:
+        return self._motion()[0]
+
+    @position_rad.setter
+    def position_rad(self, value: float) -> None:
+        self._place(position_rad=float(value))
+
+    @property
+    def velocity_rad_s(self) -> float:
+        return self._motion()[1]
+
+    @velocity_rad_s.setter
+    def velocity_rad_s(self, value: float) -> None:
+        self._place(velocity_rad_s=float(value))
+
+    def _place(self, **motion: float) -> None:
+        """Place the axis by hand (as a twin is placed): the model's own joint when it shows one, else refused, since
+        a stepped function's state is its own."""
+
+        held = self._held()
+        if held is None:
+            raise TypeError(f"the {self.name} axis ({type(self.model).__name__}) is a stepped joint model with no joint "
+                            f"to place (no .model JointModel); place the gimbal before plugging it, or reset it")
+        position, velocity = self._motion()
+        held.position_rad = motion.get("position_rad", position)
+        held.velocity_rad_s = motion.get("velocity_rad_s", velocity)
+        self._latest = None
+
+    def step(self, torque_nm: float, dt_s: float) -> None:
+        self.inner.push(JointCommand(joint=self.name, mode="effort", feedforward_effort=torque_nm), dt_s=dt_s)
+        self._latest = self.inner.read()
+
+    def read(self) -> JointState:
+        if self._latest is not None:
+            return self._latest
+        position, velocity = self._motion()
+        return JointState(name=(self.name,), position=[position], velocity=[velocity], effort=[0.0])
+
+
+#: What the twin's loop pushes on as one gimbal axis.
+GimbalAxis = JointModelBehindContract | SteppedJointAxis
+
+
+def _is_stepped_joint_model(model: Any) -> bool:
+    """A stepped callable with robot_models' ``joint_model`` signature: a function, or an object whose class does."""
+
+    implementation = model if inspect.isroutine(model) else type(model)
+    try:
+        return conforms(implementation, joint_model)
+    except (KeyError, TypeError, NameError, ValueError):  # no type hints to read: not that signature
+        return False
+
+
+def check_joint_model(model: Any, axis: str) -> None:
+    """Refuse what the firmware's loop cannot push on as the ``axis`` joint: a robot_models ``JointModel`` (a
+    ``JOINT_MODEL`` part is one too) and a stepped ``joint_model`` callable pass."""
+
+    if isinstance(model, (JointModel, SteppedJointAxis)):
+        return
+    if callable(getattr(model, "write", None)) and callable(getattr(model, "read", None)):
+        # WHY refused: the gimbal's position loop is the firmware's, closed once per tick on the joint's state; a joint
+        # on its own clock (FreeRunning) would hold one torque for ticks the loop never saw. Plug its stepped model.
+        raise TypeError(f"the {axis} axis is free-running ({type(model).__name__}: write / read on its own clock); the "
+                        f"firmware's position loop ticks its joints, so plug the stepped joint model it runs")
+    if callable(model) and _is_stepped_joint_model(model):
+        return
+    raise TypeError(f"the {axis} axis is a joint model: a robot_models JointModel (position_rad, velocity_rad_s, "
+                    f"step(torque_nm, dt_s)) or a stepped callable with robot_models' joint_model signature "
+                    f"(command: JointCommand, /, *, dt_s: float) -> JointState; got {type(model).__name__}")
+
+
+def axis_part(joint: Any, name: str) -> GimbalAxis:
+    """One gimbal axis as the twin's loop pushes on it, named ``name``: a robot_models ``JointModel`` behind
+    ``JOINT_MODEL``, ticking its own period (a MuJoCo joint's world timestep, else robot_models' 1 ms); a part already
+    is used as is; a stepped ``joint_model`` callable through :class:`SteppedJointAxis`."""
+
+    if isinstance(joint, (JointModelBehindContract, SteppedJointAxis)):
         return joint
-    return joint_model_part(joint, name=name)
+    if isinstance(joint, JointModel):
+        return joint_model_part(joint, name=name)
+    return SteppedJointAxis(joint, name)
 
 
-def _at_rest(axes: tuple[JointModelBehindContract, ...]) -> tuple[float, ...]:
+def _at_rest(axes: tuple[GimbalAxis, ...]) -> tuple[float, ...]:
     return tuple(value for axis in axes for value in (axis.position_rad, axis.velocity_rad_s))
 
 
@@ -423,7 +556,8 @@ def _at_rest(axes: tuple[JointModelBehindContract, ...]) -> tuple[float, ...]:
 @dataclass
 class _Device:
     """One simulated OBSBOT: its firmware (pure state, replaced by ``firmware_step``), the firmware's gimbal setpoint,
-    and the physics plugs: the gimbal's ``joints``, the optics (``camera_model``) and the ``scene``.
+    and the physics plugs: the gimbal's two joint models (``pan_joint``, ``tilt_joint``), the optics
+    (``camera_model``) and the ``scene``.
 
     ``pan`` / ``tilt`` / ``zoom`` (where the gimbal is) and ``target`` (the commanded pose, in degrees) keep the
     attribute names the earlier twin had, so callers that place a twin by hand keep working.
@@ -431,7 +565,8 @@ class _Device:
 
     firmware: FirmwareState = field(default_factory=power_up)
     setpoint: GimbalPose = field(default_factory=lambda: GimbalPose(0.0, 0.0, 0.0))
-    joints: GimbalJoints = field(default_factory=GimbalJoints)
+    pan_joint: Any = field(default_factory=RigidJointModel)  # a JointModel, a JOINT_MODEL part or a stepped joint_model
+    tilt_joint: Any = field(default_factory=RigidJointModel)
     camera_model: PinholeCameraModel | None = None  # None: the family's measured lens at the stream's size
     scene: Scene = field(default_factory=IdealScene)
     rates: SlewRates = field(default_factory=SlewRates)
@@ -443,17 +578,32 @@ class _Device:
     streamer: int | None = None  # id() of the object holding the stream
     lock: threading.Lock = field(default_factory=threading.Lock)
     #: The inner seams, built from the plugs when first needed (:meth:`gimbal_axes`, :meth:`render`).
-    axes: tuple[JointModelBehindContract, JointModelBehindContract] | None = field(default=None, repr=False)
+    axes: tuple[GimbalAxis, GimbalAxis] | None = field(default=None, repr=False)
     camera_part: CameraModelBehindContract | None = field(default=None, repr=False)
     camera_part_optics: PinholeCameraModel | None = field(default=None, repr=False)
-    last_camera_command: CameraCommand | None = field(default=None, repr=False)
+    last_camera_command: FrameCommand | None = field(default=None, repr=False)
+
+    # ---- deprecated: the two joints as one bundle
+    @property
+    def joints(self) -> GimbalJoints:
+        """Deprecated: ``pan_joint`` / ``tilt_joint``."""
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", DeprecationWarning)
+            bundle = GimbalJoints(pan=self.pan_joint, tilt=self.tilt_joint)
+        warnings.warn(_GIMBAL_JOINTS_DEPRECATED, DeprecationWarning, stacklevel=2)
+        return bundle
+
+    @joints.setter
+    def joints(self, joints: GimbalJoints) -> None:
+        warnings.warn(_GIMBAL_JOINTS_DEPRECATED, DeprecationWarning, stacklevel=2)
+        self.pan_joint, self.tilt_joint = joints.pan, joints.tilt
 
     # ---- the inner seams
-    def gimbal_axes(self) -> tuple[JointModelBehindContract, JointModelBehindContract]:
-        """The pan and tilt axes behind ``JOINT_MODEL`` (:func:`axis_part`), rebuilt when a joint is re-plugged.
+    def gimbal_axes(self) -> tuple[GimbalAxis, GimbalAxis]:
+        """The pan and tilt axes as the loop pushes on them (:func:`axis_part`), rebuilt when a joint is re-plugged.
         Both must tick on one clock: the firmware runs one loop for both."""
 
-        pan, tilt = self.joints.pan, self.joints.tilt
+        pan, tilt = self.pan_joint, self.tilt_joint
         axes = self.axes
         if axes is None or not all(joint is part or joint is part.model for joint, part in zip((pan, tilt), axes)):
             axes = (axis_part(pan, "pan"), axis_part(tilt, "tilt"))
@@ -482,7 +632,7 @@ class _Device:
             part.configure(zoomed_optics.camera_info(frame_id=f"{CAMERA_PART_NAME}_optical"))
         self.camera_part_optics = zoomed_optics
         command = frame_command(self.firmware, zoomed_optics, self.scene, pose)
-        part.command(command)
+        part.command(*command)
         self.last_camera_command = command
         return part.read()
 
@@ -625,16 +775,27 @@ def set_scene(scene: Scene, device_path: str = TWIN_DEVICE) -> None:
         device.scene = scene
 
 
-def set_gimbal_joints(joints: GimbalJoints, device_path: str = TWIN_DEVICE) -> None:
-    """Plug the gimbal's pan and tilt axes (robot_models ``JointModel`` s) into one simulated device."""
+def set_gimbal_joints(joints: GimbalJoints | None = None, device_path: str = TWIN_DEVICE, *, pan: Any = None,
+                      tilt: Any = None) -> None:
+    """Plug the gimbal's joint models into one simulated device, by axis: ``pan`` and ``tilt`` are each a robot_models
+    ``JointModel`` (a ``JOINT_MODEL`` part is one too) or a stepped callable with robot_models' ``joint_model``
+    signature (:func:`check_joint_model`). An axis left out keeps what is plugged. ``joints`` (a :class:`GimbalJoints`)
+    is the deprecated way, both axes at once."""
 
-    for axis in ("pan", "tilt"):  # a JOINT_MODEL part is a JointModel too (its fast path), so it passes
-        if not isinstance(getattr(joints, axis, None), JointModel):
-            raise TypeError(f"the {axis} axis is a robot_models JointModel (position_rad, velocity_rad_s, "
-                            f"step(torque_nm, dt_s)); got {type(getattr(joints, axis, None)).__name__}")
+    if joints is not None:
+        warnings.warn(_GIMBAL_JOINTS_DEPRECATED, DeprecationWarning, stacklevel=2)
+        pan, tilt = getattr(joints, "pan", None), getattr(joints, "tilt", None)
+        check_joint_model(pan, "pan")
+        check_joint_model(tilt, "tilt")
+    for axis, model in (("pan", pan), ("tilt", tilt)):
+        if model is not None:
+            check_joint_model(model, axis)
     device = twin_device(device_path)
     with device.lock:
-        device.joints = joints
+        if pan is not None:
+            device.pan_joint = pan
+        if tilt is not None:
+            device.tilt_joint = tilt
 
 
 # ============================================================================================== 2. the kernel seam
@@ -920,9 +1081,10 @@ def initial_values() -> dict[str, int]:
 
 __all__ = [
     "CAMERA_PART_NAME", "LIMITS", "LOOP_INERTIA_KG_M2", "TWIN_DEVICE", "Command", "ControlInfo", "ControlValue", "Fault",
-    "FirmwareState", "FirmwareTwin", "GetControl", "GimbalJoints", "GimbalPose", "MenuEntry", "ObsbotPtzCameraTwin",
-    "QueryControl", "QueryMenu", "Reply", "SetControl", "SlewRates", "TwinControlPlane", "axis_part", "bgr_bytes",
-    "commanded_pose", "frame_command", "gimbal_camera_pose", "initial_values", "optics_part", "position_loop_torque",
+    "FirmwareState", "FirmwareTwin", "FrameCommand", "GetControl", "GimbalAxis", "GimbalPose", "MenuEntry",
+    "ObsbotPtzCameraTwin", "QueryControl", "QueryMenu", "Reply", "SetControl", "SlewRates", "SteppedJointAxis",
+    "TwinControlPlane", "axis_part", "bgr_bytes", "check_joint_model", "commanded_pose", "frame_command",
+    "gimbal_camera_pose", "initial_values", "lens_pose", "optics_part", "position_loop_torque",
     "power_up", "render_pixels", "reset_twin", "reset_twins", "scene_home",
     "sensor_settings", "set_gimbal_joints", "set_model", "set_scene", "slew_toward", "step", "twin_device",
     "with_commanded_pose",

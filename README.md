@@ -106,7 +106,7 @@ Each rung's oracle is never this package's own code. Zach (2026-12-10): "Vendors
 | **D0** vendor only | the camera answers the vendor stack with no line of this package: list, read, write + restore a control, one frame | `v4l2-ctl`, OpenCV's V4L2 backend | [`examples/00_vendor_only.py`](examples/00_vendor_only.py) | written, not run on hardware |
 | **D1** our driver | robot_msgs <-> vendor types and back (`CameraSettings` <-> controls, `Image` <-> `CameraFrame`; robot_models `camera/rgb`), and the real driver reads exactly what the vendor tool reads, every control | robot_msgs' unit rules; `v4l2-ctl --list-ctrls`, rows matched by V4L2 id | `msgs.py`, `vendor_tool.py`; `tests/test_msgs.py`, `tests/test_vendor_parity.py::test_real_driver_reads_match_v4l2_ctl` | types: green; real parity: written, gated on `DRIVER_OBSBOT_REAL=1`, not run |
 | **D2** firmware twin | a recorded real session replays on the firmware twin with every accept / reject / clamp identical (physics not compared); robot_models' CAMERA_RGB conformance passes on the twin's part | the recording; robot_models' shared driver rulers (`DriverRulers`) | `replay.py`, `spec.py`, `tools/record_session.py`, `tests/test_driver_rulers.py`, `tests/test_replay.py` | green on what is recorded: the one real recording (8 requested gimbal moves, 2026-11-15, `docs/evidence/`) replays identically, accept-as-is only; the rulers' conformance (15 checks, 2 n/a), doctored-recording and ignoring-firmware mutants all pass; **no conf session recorded yet** (clamps, holes, inactive), so the control rules are proven against `controls.TINY_4K`, not a recording; physics plugs re-run on robot_models 0.7.1 (a9261c6): the default picture follows the gimbal (`tests/test_physics_plugs.py`, centre pixel vs the lens geometry at 4 pan/tilt poses), and a turned frame now costs about what a home frame does: 1920x1080 ~60 ms (was ~150 ms on 0.7.0), 1280x720 ~26 ms, so the twin keeps 30 fps up to 720p but not at full HD ([frame time](#the-twins-frame-time)) |
-| **D2i** inner seams | the twin reaches its physics only through robot_models' inner contracts (robot_models PEP 0011): each gimbal axis is a `JOINT_MODEL` part (the firmware's torque in as effort, `JointState` out), the optics a `CAMERA_MODEL` part (`CameraCommand` in, `RgbdFrame` out); both pass robot_models' conformance suite as the twin builds them, a model made to ignore its commands is held red, and a model built outside the twin is switched in at the seam | robot_models' shared driver rulers (`test_inner_model_conformance`, `test_an_inner_model_that_ignores_commands_fails_conformance`) | `firmware_twin.py` (`axis_part`, `optics_part`, `_Device.gimbal_axes` / `render`), `spec.py` (`SPEC.inner`, `GIMBAL_SPEC`), `tests/test_inner_seams.py`, `tests/test_driver_rulers.py` | green on robot_models 0.8.0 (3f119ae), 2026-12-10: CAMERA_MODEL and JOINT_MODEL 14 checks pass each, 3 n/a each (camera_info, identify, zero offset); both ignoring-model mutants fail conformance as they must; frame time kept (within 0-11 % of the pre-seam render, read in turn, [frame time](#the-twins-frame-time)) |
+| **D2i** inner seams | the twin reaches its physics only through robot_models' inner contracts (robot_models PEP 0011): each gimbal axis is a `JOINT_MODEL` part (the firmware's torque in as effort, `JointState` out), the optics a `CAMERA_MODEL` part (`CameraCommand` in, `RgbdFrame` out); both pass robot_models' conformance suite as the twin builds them, a model made to ignore its commands is held red, and a model built outside the twin is switched in at the seam | robot_models' shared driver rulers (`test_inner_model_conformance`, `test_an_inner_model_that_ignores_commands_fails_conformance`) | `firmware_twin.py` (`axis_part`, `optics_part`, `_Device.gimbal_axes` / `render`), `spec.py` (`SPEC.inner`, `GIMBAL_SPEC`), `tests/test_inner_seams.py`, `tests/test_driver_rulers.py` | green on robot_models 0.8.0 (3f119ae), 2026-12-10: CAMERA_MODEL and JOINT_MODEL 14 checks pass each, 3 n/a each (camera_info, identify, zero offset); both ignoring-model mutants fail conformance as they must; frame time kept (within 0-11 % of the pre-seam render, read in turn, [frame time](#the-twins-frame-time)). **Amended 2026-12-10 (robot_models 0.9.0 @ 241e248, robot_msgs 0.34.0 @ c55e861, PEP 0013 step 2):** no `GimbalJoints` type: the gimbal is two ordinary joint models plugged by axis (`set_gimbal_joints(pan=..., tilt=...)`; a `JointModel`, a `JOINT_MODEL` part or a stepped `joint_model` callable such as `SteppedRigidJoint`) plus the kinematics `lens_pose(home, pan_rad, tilt_rad)`; the optics take `CameraSettings` and the lens `Pose` as two ports (`FrameCommand`, no `CameraCommand`); a stepped gimbal's picture matches the default one pixel for pixel; frame time within run-to-run spread of the old tree (A/B, same env); a free-running joint is refused with the reason (`tests/test_gimbal_joint_models.py`) |
 | **D3** like_keras component | the part, wrapped by like_keras, reads a frame on its `read` port and takes a setting on its `configure` port, alone and wired in a Deployment | like_keras' own `part_component` (its CAMERA_RGB class) | [`examples/plot_02_like_keras_component.py`](examples/plot_02_like_keras_component.py), `tests/test_d3_like_keras.py` | green on the firmware twin (2026-12-10, like_keras c0a75ad): a 320x180 bgr8 frame read, manual exposure set through `configure` and read back on `settings`; not run on the real camera; robotparts PEP 0010's full gate list not run |
 | **D4** RobotDx | plug it in and every tab fills: State, Config, Log, Utilities (+ Command) | io-diagnostics' contract (`contract/record.py`) | `diagnostics.py`; `tests/test_diagnostics.py::test_d4_the_robotdx_page_fills_from_the_firmware_twin` | on fixtures + the firmware twin's control plane: State, Config, Utilities green; Log = its events; Command tab not built; io-diagnostics plugins.d runs it since ba04407 (not seen live: the camera is on the arm mini PC) |
 
@@ -119,7 +119,8 @@ Zach (2026-12-10): "each thing will have a state, and configuration, and logs an
 - `camera.ptz` (`PtzState`, degrees, positive pan aims right), `camera.limits`, `camera.observe()` / `read()`
   (`CameraFrame`; `msgs.image_from_frame` -> robot_msgs `Image`).
 - Firmware twin: `firmware_twin.FirmwareState` (every control raw) and `step(state, command, dt) -> (state, reply)`;
-  where the gimbal is, `firmware_twin.GimbalPose` (its `GimbalJoints`' positions and the digital zoom).
+  where the gimbal is, `firmware_twin.GimbalPose` (its two joints' positions and the digital zoom); where the lens
+  looks, `firmware_twin.lens_pose(home, pan_rad, tilt_rad)`.
 - The part outside: `ObsbotPart.read()` (robot_msgs `Image`, bgr8), `settings()`, `camera_info()` (the lens now,
   through the digital zoom), `status()` / `diagnostics()`.
 - Devices: `driver_obsbot.MATCHES`, `driver_obsbot.discover()` (passive: sysfs + `~/.config/obsbot-net/where`).
@@ -132,7 +133,7 @@ Zach (2026-12-10): "each thing will have a state, and configuration, and logs an
 - `ObsbotPart.configure(CameraSettings)`: refuses (ValueError, nothing written) what the camera would clamp, round or
   refuse as inactive, so what reads back is what was asked.
 - The twin's physics plugs: `FirmwareTwin(model=..., scene=...)`, `firmware_twin.set_model` / `set_scene` /
-  `set_gimbal_joints`.
+  `set_gimbal_joints(pan=..., tilt=...)` (each a joint model; `GimbalJoints` is deprecated).
 
 ### Logs
 
@@ -202,6 +203,23 @@ rule where that fixture showed it active. One run settles all of them: the real 
 (`test_control_table_matches_the_device`) prints every row that differs.
 
 ### The twin's frame time
+
+**Without `GimbalJoints` (robot_models 0.9.0 @ 241e248, 2026-12-10).** The old tree (8e96c8d) and the new one, run on
+the same robot_models 0.9.0 environment, alternated twice, `twin` rows, median of 15, CPU ms, load ~25:
+
+| size | pose | old, round 1 / 2 | new, round 1 / 2 |
+|---|---|---|---|
+| 640x360 | home | 2.86 / 4.12 | 4.41 / 4.58 |
+| 640x360 | panned | 2.96 / 3.79 | 3.55 / 4.04 |
+| 1280x720 | home | 13.10 / 13.96 | 17.62 / 14.87 |
+| 1280x720 | panned | 16.27 / 15.34 | 17.37 / 16.08 |
+| 1920x1080 | home | 34.33 / 37.62 | 35.76 / 39.85 |
+| 1920x1080 | panned | 39.19 / 42.73 | 44.67 / 46.85 |
+
+The default path is unchanged (both axes on the `JOINT_MODEL` parts' fast path; the optics' command is now two ports
+instead of a `CameraCommand`), so the spread is the machine's: a 64x36 frame, old / new alternated three times, read
+476 / 549, 522 / 574, 558 / 521 us. A stepped gimbal (`SteppedRigidJoint` per axis) costs ~15 us CPU a 1 ms tick for
+both axes against ~5 us on the default parts.
 
 **Through the inner seams (robot_models 0.8.0 @ 3f119ae, 2026-12-10).** One `FirmwareTwin.read()` (`twin`: the gimbal
 loop through `JOINT_MODEL`, the frame through `CAMERA_MODEL`) against the pre-seam frame (`direct`: the lens's
