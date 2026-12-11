@@ -43,11 +43,9 @@ The `part =` line goes on the Tiny 4K and PIXY matches once robot-drivers check 
 
 ## Consequences
 - In the stock CameraComponent the part publishes current_state, current_config and diagnostics
-  (tests/test_layout.py). The stock CameraDiagnostics rates an idle camera `warn` (frame_rate far below 30 fps): an
-  idle plug-in part wants a heartbeat-only spec (`dx=Diagnostics()`, as the RealSense owner uses), which is the
-  launcher's call when it builds the component.
-- RobotDx reads it only once like_keras carries an Image's dtype and shape on the wire: on like_keras 7f7c62a / 21eb8a8
-  every array crosses as flat float64 and the Image fails to decode (like_keras A76, in flight, fixes it; the test
-  xfails with that reason until then).
+  (tests/test_layout.py). The stock CameraDiagnostics reads an idle camera ok since robot_diagnostics `8aa97cb`
+  (frame_rate is judged only while streaming; an idle frame says `meta["stream"] = "idle"`).
+- RobotDx reads it through like_keras once the Image crosses the wire with its dtype and shape: like_keras A76
+  (`ff10b20`, 2026-12-11); before it every array crossed as flat float64 and the Image failed to decode.
 - Frames through a plug-in owner: never on launch; a deliberate launch builds `ObsbotPart(read_only=False)`.
 - The rig's OBSBOT sits on the arm mini PC behind obsbot-net: this is the USB path only; `eth::47911` has no part yet.

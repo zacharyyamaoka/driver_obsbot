@@ -163,7 +163,8 @@ LAUNCHER_PYTHON = Path("/home/bam/robot_drivers/.venv/bin/python")
                     reason="RobotDx (io-monitor) or robot_drivers' env is not checked out here")
 def test_robotdx_reads_the_camera_through_the_launchers_generic_path():
     """RobotDx's own subscriber builds ``driver_obsbot:from_device`` through robot_drivers.component() (no code per
-    driver) in robot_drivers' env, as the launcher does, and reads the row: component status, state and settings."""
+    driver) in robot_drivers' env, as the launcher does, and reads the row: component status, state and settings (the
+    Image crosses the wire since like_keras A76, ff10b20)."""
 
     table = {"plugin": "obsbot", "contract": "camera/rgb", "wait_s": 3.0,
              "parts": [{"entity": "obsbot", "title": "OBSBOT Tiny 4K", "driver": "driver_obsbot:from_device",
@@ -174,8 +175,6 @@ def test_robotdx_reads_the_camera_through_the_launchers_generic_path():
     assert run.returncode == 0, run.stderr
     lines = [json.loads(line) for line in run.stdout.splitlines()]
     component = next(line for line in lines if line.get("name") == "OBSBOT Tiny 4K: component")
-    if component.get("code") == "ComponentUnreachable":
-        pytest.xfail("like_keras cannot carry an Image yet (A76 in flight): " + component["message"])
     assert component["level"] in ("ok", "warn") and component["mode"] == "operational", component
     reading = next(line for line in lines if line.get("record") == "reading")
     assert reading["value"]["header"]["meta"]["stream"] == "idle"
