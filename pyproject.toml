@@ -49,15 +49,22 @@ driver-obsbot-diagnostics = "driver_obsbot.diagnostics:main"
 obsbot = "driver_obsbot"
 
 [dependency-groups]
-# robot-models-lib[mujoco]: the twin seen through a MuJoCo world (MujocoScene) in tests; like-keras[robot]: rung D3, the
-# OBSBOT part as a like_keras component (examples/plot_02_like_keras_component.py). WHY dev/docs only: like_keras wraps
-# this driver's part; the driver never imports it (package_template's driver kind).
+# robot-models-lib[mujoco]: the twin seen through a MuJoCo world (MujocoScene) in tests; like-keras + robot-components:
+# rung D3, the OBSBOT part as a like_keras component (examples/plot_02_like_keras_component.py;
+# robot_components.hardware.part_component since like_keras A75, which also dropped like_keras' `robot` extra). WHY dev
+# only: they wrap this driver's part; the driver never imports them (package_template's driver kind).
 # WHY no mujoco pin (2026-12-10): robot_models 0.7.0 fixed the hinge check that broke on mujoco >= 3.17 and tests
 # 3.11 and the newest release, so robot_models' [mujoco] extra picks the version.
 # matplotlib: test_d3_like_keras runs the D3 gallery example, which draws its result.
-dev = ["pytest>=8", "numpy>=2.2", "opencv-python>=5.0,<6", "robot-models-lib[mujoco]>=0.9.0",
-       "like-keras[robot]>=0.1.0", "matplotlib>=3.9"]
+# WHY two groups: robot-components is private, so CI without the DEPS_READ_TOKEN secret installs dev-public alone
+# (docs.yml); dev is dev-public plus robot-components, what `uv run --group dev` and every local run use.
+dev-public = ["pytest>=8", "numpy>=2.2", "opencv-python>=5.0,<6", "robot-models-lib[mujoco]>=0.9.0",
+              "like-keras>=0.1.0", "matplotlib>=3.9"]
+# The marker: robot_components needs Python 3.12; this package supports 3.11, where test_d3_like_keras skips.
+dev = [{include-group = "dev-public"}, "robot-components; python_version >= '3.12'"]
 # WHY pinned majors: every package's site must look the same; bump them here in the template, then `copier update`.
+# The D3 gallery example's like_keras + robot_components come from dev (a default group); docs.yml leaves the example
+# out when CI cannot fetch the private robot_components.
 docs = [
     "mkdocs>=1.6,<2",          # 2.0 drops plugins; stay on 1.x until Zensical
     "mkdocs-material>=9.7,<10",
@@ -65,18 +72,23 @@ docs = [
     "mkdocs-gallery>=0.10",
     "matplotlib>=3.9",         # gallery examples draw their result (every card needs a picture)
     "pillow>=11",              # mkdocs-gallery makes the card thumbnails with it
-    "like-keras[robot]>=0.1.0",  # the gallery runs the D3 example (plot_02_like_keras_component.py)
 ]
 
 [tool.uv]
 # WHY an override: robot_models' own [tool.uv.sources] points robot-msgs at a local path, which uv follows inside the
 # git checkout and which conflicts with the git pin below. One robot_msgs for the whole graph, the same rev as below.
-override-dependencies = ["robot-msgs @ git+https://github.com/zacharyyamaoka/robot_msgs@c55e861"]
+# WHY the like-keras, robot-diagnostics and robot-state-machine overrides too: robot_components' own sources are local
+# paths (/home/bam/...) that CI does not have; one git rev each for the whole graph, like-keras the same rev as below.
+override-dependencies = ["robot-msgs @ git+https://github.com/zacharyyamaoka/robot_msgs@c55e861",
+                         "like-keras @ git+https://github.com/zacharyyamaoka/like_keras@7f7c62a",
+                         "robot-diagnostics @ git+https://github.com/zacharyyamaoka/robot_diagnostics@ab262db",
+                         "robot-state-machine @ git+https://github.com/zacharyyamaoka/robot_state_machine@499fcad"]
 
 [tool.uv.sources]
 robot-msgs = { git = "https://github.com/zacharyyamaoka/robot_msgs", rev = "c55e861" }  # WHY git, not the local path: CI (docs workflow) has no /home/bam; bump rev with robot_msgs
 robot-models-lib = { git = "https://github.com/zacharyyamaoka/robot_models", rev = "241e248" }  # WHY git: as above
-like-keras = { git = "https://github.com/zacharyyamaoka/like_keras", rev = "c0a75ad" }  # WHY git: as above (dev/docs only)
+like-keras = { git = "https://github.com/zacharyyamaoka/like_keras", rev = "7f7c62a" }  # WHY git: as above (dev only)
+robot-components = { git = "https://github.com/zacharyyamaoka/robot_components", rev = "d0d32c2" }  # dev only (D3); private: CI needs a read token to fetch it
 
 [build-system]
 requires = ["hatchling"]

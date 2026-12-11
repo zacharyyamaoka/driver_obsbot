@@ -10,7 +10,7 @@
     camera.close()
 
 WHY a part outside (Zach, Daily Note 2026-11-29: "all cameras should look the same from the outside"; robot_models PEP
-0005 and 0008, the burger): this is what like_keras wraps (rung D3, ``like_keras.part.part_component``), what RobotDx
+0005 and 0008, the burger): this is what like_keras wraps (rung D3, ``robot_components.hardware.part_component``), what RobotDx
 reads, and what robot_models' shared driver rulers hold to the contract (tests/test_driver_rulers.py). The mapping is
 :mod:`driver_obsbot.msgs` (pure functions); this class keeps only the bookkeeping ``PartBase`` asks for.
 

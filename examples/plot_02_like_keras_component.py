@@ -2,7 +2,7 @@
 02 · The OBSBOT as a like_keras component (rung D3)
 ====================================================
 
-like_keras wraps any robot_models part as a component of its contract's class (``like_keras.part.part_component``):
+like_keras wraps any robot_models part as a component of its contract's class (``robot_components.hardware.part_component``):
 its ports are the CAMERA_RGB outside's surfaces, ``read`` (robot_msgs Image), ``settings`` and ``configure``
 (CameraSettings), ``diagnostics`` and the utilities. The component holds no camera logic: every value on a port is the
 part's own answer. Here the part is :class:`driver_obsbot.part.ObsbotPart` over the firmware twin; ``backend="real"``
@@ -16,7 +16,7 @@ set inside the Deployment, with their mean levels.
 
 import like_keras as lk
 import matplotlib.pyplot as plt
-from like_keras.part import part_component
+from robot_components.hardware import part_component
 from robot_msgs.sensor import CameraSettings
 
 from driver_obsbot import ObsbotConfig
