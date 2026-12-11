@@ -76,7 +76,7 @@ from typing import Any, TextIO
 
 from . import __version__
 from .camera import PAN_SIGN, TILT_SIGN
-from .discovery import OBSBOT_VENDOR_ID, is_capture_node
+from .discovery import FIRMWARE_UNKNOWN, OBSBOT_VENDOR_ID, is_capture_node
 from .types import ARCSECONDS_PER_DEGREE
 from .v4l2 import CONTROL_IDS, V4l2ControlError, V4l2ControlPlane
 
@@ -580,6 +580,7 @@ def camera_records(
         # WHY bcdDevice and no firmware version: the vendor firmware string (1.2.5.4 on the rack's
         # Tiny 4K) sits behind OBSBOT's extension unit, which this driver does not speak.
         ("usb_bcd_device", camera.bcd_device),
+        ("firmware_version", f"unknown: {FIRMWARE_UNKNOWN}"),
         ("driver_version", f"driver_obsbot {__version__}"),
     ]
     if camera.capture_node is None:

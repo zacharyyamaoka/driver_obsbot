@@ -13,7 +13,7 @@ import time
 from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any
 
-from .discovery import camera_key, resolve_device_path
+from .discovery import camera_key, identity_of, resolve_device_path, usb_descriptor
 from .families import OBSBOT, CameraFamily, family_of_device
 from .mount import IDENTITY, CameraMount, mount_for
 from .types import (
@@ -243,6 +243,16 @@ class ObsbotPtzCamera:
         if self._controls is not None:
             self._controls.close()
             self._controls = None
+
+    def identity(self) -> dict[str, Any]:
+        """Who the opened camera says it is: its USB descriptor from sysfs (``discovery.identity_of``'s keys). Fields the
+        device does not report read None, with the reason in ``unknown``. Passive: reads sysfs, sends nothing."""
+
+        if self.device_path is None:
+            raise RuntimeError("identity() needs an open camera (open() resolves which device it is)")
+        return identity_of(usb_descriptor(self.device_path),
+                           route=f"the USB descriptor of {self.device_path} in sysfs (idVendor, idProduct, "
+                                 "manufacturer, product, serial, bcdDevice)")
 
     def _load_auto_mount(self) -> None:
         if self.device_path is not None:

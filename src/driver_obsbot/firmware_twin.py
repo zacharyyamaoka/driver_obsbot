@@ -73,6 +73,7 @@ from robot_msgs.sensor import CameraSettings, JointState, RgbdFrame
 
 from .camera import DEFAULT_WARMUP_FRAMES, NEUTRAL_IMAGE_CONTROLS, ObsbotPtzCamera, check_control_names
 from .controls import BY_ID, MENU, TINY_4K, ControlSpec, kernel_write_value
+from .discovery import TINY_4K_DESCRIPTOR, UsbDescriptor, identity_of
 from .families import OBSBOT, CameraFamily
 from .mount import IDENTITY, CameraMount
 from .optics import at_size, pinhole_model, zoomed
@@ -629,6 +630,8 @@ class _Device:
     tilt_joint: Any = field(default_factory=RigidJointModel)
     camera_model: PinholeCameraModel | None = None  # None: the family's measured lens at the stream's size
     scene: Scene = field(default_factory=IdealScene)
+    #: What the device answers as its USB descriptor (its identity): seeded, so a check can be shown a wrong unit.
+    usb: UsbDescriptor = TINY_4K_DESCRIPTOR
     rates: SlewRates = field(default_factory=SlewRates)
     #: The firmware's step (:func:`step`). A test swaps it to prove the rulers notice a twin that ignores commands.
     firmware_step: Callable[..., tuple[FirmwareState, Reply]] = step
@@ -942,6 +945,8 @@ class FirmwareTwin:
     mounts.json); ``warmup_frames`` is accepted and not spent (the synthetic stream has no stale buffers);
     ``initial_pose`` (twin only) places the gimbal at first open; ``model`` / ``scene`` (twin only, robot_models'
     PinholeCameraModel and Scene) are plugged into the simulated device at open (None keeps what it has).
+    ``usb`` (twin only, a :class:`~driver_obsbot.discovery.UsbDescriptor`) is the identity the device answers
+    (``identity()``); None keeps what it has (the rack's Tiny 4K by default).
 
     WHY ``camera_model`` and not ``model`` for the plugged optics: ``model`` is the real driver's property, the camera
     family (:mod:`driver_obsbot.families`), and the twin borrows it unchanged.
@@ -953,7 +958,8 @@ class FirmwareTwin:
                  warmup_frames: int = DEFAULT_WARMUP_FRAMES, mount: CameraMount | None | str = "auto",
                  controls: Mapping[str, int] | None = None,
                  initial_pose: PtzState | None = None,
-                 model: PinholeCameraModel | None = None, scene: Scene | None = None):
+                 model: PinholeCameraModel | None = None, scene: Scene | None = None,
+                 usb: UsbDescriptor | None = None):
         # The real driver's argument checks, word for word (camera.py).
         if width <= 0 or height <= 0:
             raise ValueError(f"width and height must be > 0, got {width}x{height}")
@@ -985,6 +991,9 @@ class FirmwareTwin:
         if scene is not None and not isinstance(scene, Scene):
             raise TypeError(f"scene is a robot_models Scene; got {type(scene).__name__}")
         self._plugged_model, self._plugged_scene = model, scene
+        if usb is not None and not isinstance(usb, UsbDescriptor):
+            raise TypeError(f"usb is a driver_obsbot UsbDescriptor; got {type(usb).__name__}")
+        self._plugged_usb = usb
 
     # ---- lifecycle (the real driver's) -------------------------------------------------------
     def __enter__(self) -> FirmwareTwin:
@@ -1014,11 +1023,24 @@ class FirmwareTwin:
                 device.camera_model = self._plugged_model
             if self._plugged_scene is not None:
                 device.scene = self._plugged_scene
+            if self._plugged_usb is not None:
+                device.usb = self._plugged_usb
         if self._initial_pose is not None:
             pose = GimbalPose(self._initial_pose.pan_deg, self._initial_pose.tilt_deg, float(self._initial_pose.zoom))
             with device.lock:
                 device.pose = pose
                 device.target = [pose.pan_deg, pose.tilt_deg, pose.zoom]
+
+    def identity(self) -> dict[str, Any]:
+        """The simulated device's USB descriptor (``usb``, seeded: the rack's Tiny 4K unless a plug says otherwise), in
+        the real ``identity()``'s keys."""
+
+        if self.device_path is None:
+            raise RuntimeError("identity() needs an open camera (open() resolves which device it is)")
+        device = self._device()
+        with device.lock:
+            usb = device.usb
+        return identity_of(usb, route=f"firmware twin {self.device_path}: its seeded USB descriptor")
 
     def open(self) -> None:
         """The real open's order: controls, image controls, configured controls, then the stream."""

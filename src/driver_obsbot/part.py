@@ -58,7 +58,7 @@ class ObsbotPart(PartBase):
         self.simulated = self.backend == "firmware_twin"
         if twin_plugs and not self.simulated:
             raise TypeError(f"{sorted(twin_plugs)} plug robot_models physics into the firmware twin only")
-        self._twin_plugs = dict(twin_plugs)  # model= / scene= for the firmware twin (robot_models' physics)
+        self._twin_plugs = dict(twin_plugs)  # model= / scene= (robot_models' physics), usb= (its identity): twin only
         self.camera = self._open()
         self._stored = self._image_controls()
 
@@ -77,6 +77,13 @@ class ObsbotPart(PartBase):
     # ---- the stream
     def _read(self) -> Image:
         return msgs.image_from_frame(self.camera.read(with_pose=True), frame_id=f"{self.name}_optical")
+
+    def identity(self) -> dict[str, Any]:
+        """Who the camera says it is (its USB descriptor; the twin's is seeded with ``usb=``): manufacturer, model,
+        serial_number, firmware_version, usb_vendor/usb_product/usb_bcd_device, ``unknown`` {field: why} for what the
+        device does not report, and the ``route`` it was read by. What a deployment check matches against its record."""
+
+        return self.camera.identity()
 
     def camera_info(self) -> CameraInfo:
         """The pinhole of the picture now: the lens (the twin's plugged robot_models model, the real camera's measured

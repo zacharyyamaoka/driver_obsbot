@@ -22,6 +22,7 @@ from __future__ import annotations
 import fcntl
 import os
 import struct
+from dataclasses import dataclass
 from pathlib import Path
 
 from .families import FAMILIES, OBSBOT, CameraFamily
@@ -121,6 +122,59 @@ def _find_cameras(families: tuple[CameraFamily, ...]) -> tuple[DeviceInfo, ...]:
             )
         )
     return tuple(found)
+
+
+@dataclass(frozen=True)
+class UsbDescriptor:
+    """The USB device descriptor of one camera as sysfs shows it: what the device says it is. ``serial`` is "" when the
+    device reports no iSerial (the rack's Tiny 4K reports none)."""
+
+    vendor_id: str
+    product_id: str
+    serial: str
+    manufacturer: str
+    product: str
+    bcd_device: str
+
+
+#: The rack's Tiny 4K as sysfs showed it on 2026-11-13 (tests/test_diagnostics.py fixture): the firmware twin's default.
+TINY_4K_DESCRIPTOR = UsbDescriptor(vendor_id="3564", product_id="fef4", serial="", manufacturer="Remo Tech Co., Ltd.",
+                                   product="OBSBOT Tiny 4K", bcd_device="0409")
+#: WHY no firmware version: the vendor firmware string (1.2.5.4, docs/log/Log.md 2026-07-28, read by the vendor app) sits
+#: behind OBSBOT's UVC extension unit, which this driver does not speak. bcdDevice is the USB device release, not it.
+FIRMWARE_UNKNOWN = ("behind OBSBOT's UVC extension unit, which driver_obsbot does not speak (bcdDevice is the USB "
+                    "release, not the vendor firmware)")
+
+
+def usb_descriptor(device_path: str) -> UsbDescriptor:
+    """The USB descriptor of the device behind a ``/dev/videoN`` node, read from sysfs (passive: no ioctl, no open).
+    Raises ``LookupError`` when sysfs has no USB device behind the node."""
+
+    node = Path(os.path.realpath(device_path)).name if device_path.startswith("/dev/") else device_path
+    usb_device = _SYSFS_VIDEO4LINUX / node / "device" / ".."
+
+    def read(name: str) -> str:
+        return _read_sysfs_text(usb_device / name) or ""
+
+    vendor, product_id = read("idVendor"), read("idProduct")
+    if not vendor or not product_id:
+        raise LookupError(f"{device_path}: sysfs shows no USB device behind {node}")
+    return UsbDescriptor(vendor_id=vendor.lower(), product_id=product_id.lower(), serial=read("serial"),
+                         manufacturer=read("manufacturer"), product=read("product"), bcd_device=read("bcdDevice"))
+
+
+def identity_of(descriptor: UsbDescriptor, *, route: str) -> dict:
+    """``identity()``'s answer for a descriptor: the RobotDx entity's keys (manufacturer, model, serial_number,
+    firmware_version) plus the USB ids, with every field the device does not report as None and its reason in
+    ``unknown``."""
+
+    unknown = {"firmware_version": FIRMWARE_UNKNOWN}
+    if not descriptor.serial:
+        unknown["serial_number"] = "the device reports no USB serial (iSerial empty in sysfs)"
+    return {"manufacturer": descriptor.manufacturer or None, "model": descriptor.product or None,
+            "serial_number": descriptor.serial or None, "firmware_version": None,
+            "usb_vendor": descriptor.vendor_id, "usb_product": descriptor.product_id,
+            "usb_bcd_device": descriptor.bcd_device or None, "unknown": unknown, "route": route}
 
 
 def find_obsbot_cameras() -> tuple[DeviceInfo, ...]:

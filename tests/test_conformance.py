@@ -87,8 +87,9 @@ def test_same_constructor_with_the_same_defaults():
         assert name in twin, f"the twin lacks constructor argument {name!r}"
         assert twin[name].default == parameter.default, name
         assert twin[name].kind == parameter.kind, name
-    # model / scene: the robot_models physics plugs (PEP 0008), twin only by nature
-    assert set(twin) - set(real) == {"initial_pose", "model", "scene"}, "twin-only arguments are named here on purpose"
+    # model / scene: the robot_models physics plugs (PEP 0008), twin only by nature; usb: the identity it answers (seeded)
+    assert set(twin) - set(real) == {"initial_pose", "model", "scene", "usb"}, \
+        "twin-only arguments are named here on purpose"
 
 
 def test_same_public_methods():
