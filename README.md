@@ -308,9 +308,9 @@ One record per real decision, in [`docs/peps/`](docs/peps/) (newest first; all o
 [docs site](https://zacharyyamaoka.github.io/driver_obsbot/peps/)).
 
 <!-- package-graph:decisions — generated from docs/peps frontmatter by tools/package_graph.py -->
+- [0005 · A read-only OBSBOT streams only for identify: one snapshot on a viewer's ask, the gimbal untouched](docs/peps/0005-a-read-only-obsbot-streams-only-for-identify.md) — accepted, 2026-12-11
 - [0004 · A plugged OBSBOT is a read-only, idle part built from its device address; no owner package](docs/peps/0004-a-plugged-obsbot-is-a-read-only-idle-part.md) — accepted, 2026-12-11
 - [0003 · The twin is a firmware twin: a pure step over frozen data, physics behind a plug, the contract is data types](docs/peps/0003-firmware-twin-pure-step-plant-plug.md) — accepted, 2026-12-10
-- [0002 · The twin is the real driver with only its ioctl seam replaced by an emulated uvcvideo device](docs/peps/0002-the-twin-is-the-real-driver-with-only.md) — accepted, 2026-12-10
 <!-- /package-graph:decisions -->
 
 ## Built on

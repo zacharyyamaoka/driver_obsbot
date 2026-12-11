@@ -22,6 +22,7 @@ from robot_msgs.sensor import CameraSettings
 
 from driver_obsbot.discovery import TINY_4K_DESCRIPTOR
 from driver_obsbot.layout import CAMERA_PART, TWIN_ADDRESS, Seams, camera_part, device_key, layout, resolve
+from driver_obsbot.firmware_twin import twin_device
 
 TWIN_KEY = "usb:3564:fef4@twin"
 PLUGGED = [Usb(0x3564, 0xFEF4, port_path="1-4"), Usb(0x328F, 0x00C0, serial="PX1", port_path="3-2.1"),
@@ -95,7 +96,7 @@ def test_the_read_only_part_never_streams_never_writes_and_refuses_configure():
             image = part.read()
         assert image.data.size == 0 and "idle" in image.header.meta and "ptz.pan_deg" in image.header.meta
         assert part.camera._streaming is False  # the twin's open() flag: no stream was ever started
-        assert [u.name for u in part.utilities()] == ["check_comms"]
+        assert [u.name for u in part.utilities()] == ["check_comms", "identify"]
         assert part.run("check_comms").ok
         with pytest.raises(KeyError, match="offers no utility 'reset'"):
             part.run("reset")  # reset reopens and writes controls back: not offered
@@ -103,6 +104,30 @@ def test_the_read_only_part_never_streams_never_writes_and_refuses_configure():
             part.configure(CameraSettings(auto_exposure=False))
         assert part._controls() == before
         assert part.identity()["model"] == "OBSBOT Tiny 4K"
+    finally:
+        part.close()
+
+
+def test_identify_is_one_snapshot_then_idle_again_and_never_moves_the_gimbal():
+    """A viewer's one ask for pixels (the contract's "Identify (snapshot)", RealSense's idle part d01883f): a separate
+    short stream opens, one frame is kept, the stream closes; every later read carries that frame, still marked idle,
+    and the gimbal and every control are as they were."""
+
+    part = camera_part("OBSBOT Tiny 4K", device="twin:obsbot", backend="firmware_twin")
+    try:
+        before, pose = part._controls(), part.camera.ptz
+        assert part.read().data.size == 0
+        result = part.run("identify")
+        assert result.ok and result.values["width"] > 0 and result.values["height"] > 0, result
+        image = part.read()
+        assert image.data.ndim == 3 and image.data.shape[2] == 3 and image.data.size > 0 and image.encoding == "bgr8"
+        assert image.header.meta["stream"] == "idle" and "snapshot_stamp" in image.header.meta
+        assert part.read().data.shape == image.data.shape  # carried by every read until the next identify
+        assert part.camera._streaming is False, "the part's own camera never streams"
+        assert twin_device("twin:obsbot").streamer is None, "the snapshot's stream was released"
+        assert part._controls() == before and part.camera.ptz == pose, "identify moved or reconfigured the camera"
+        part.run("identify")  # again: cheap and the same, as RobotDx's frame watcher asks every 2 s while a page beats
+        assert part._controls() == before and part.camera.ptz == pose
     finally:
         part.close()
 

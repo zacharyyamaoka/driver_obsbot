@@ -27,17 +27,29 @@ Two rules of this outside, both the contract's:
 only and never streams on launch): it opens the V4L2 control plane alone (``open_controls``: no VIDIOC_STREAMON, no image
 controls written, so a process that holds the stream keeps it), ``read()`` reads the pose the gimbal holds (pan, tilt,
 zoom: control reads, which raise when the camera stopped answering) and returns an Image with NO pixels (0 x 0, stamped
-now, the pose in meta as a real frame carries it, ``meta["idle"]`` saying why), ``configure`` and every utility but ``check_comms`` are refused, and nothing is ever
-written to the device.
+now, the pose in meta as a real frame carries it, ``meta["idle"]`` saying why), ``configure`` and every utility but
+``check_comms`` and ``identify`` are refused, and nothing is ever written to the device.
+
+**A viewer asks for pixels with ``identify``** (the contract's standard "Identify (snapshot)"): a SEPARATE, short-lived
+camera object opens the stream with no controls applied (``controls={}``, ``image_controls=None``: nothing written, the
+gimbal untouched), lets auto exposure settle for a few frames, keeps one frame and closes; every later read carries that
+frame, still ``meta["stream"] = "idle"`` with ``meta["snapshot_stamp"]``, until the next identify. Bounded by
+``SNAPSHOT_TIMEOUT_S``; a stream another process holds is a refusal, never a fight. WHY (2026-12-11, RobotDx's frame
+store asks a camera/rgb owner's part for a snapshot while a page is open; driver_realsense idle.py d01883f does the
+same): read-only and idle unless a viewer asks. Decision: docs/peps/0005.
 """
 
 from __future__ import annotations
 
+import concurrent.futures
+import dataclasses
+import time
 from typing import Any
 
 from robot_drivers import camera as camera_contract
 from robot_models.interfaces.base import PartBase
 from robot_msgs.sensor import CameraInfo, CameraSettings, Image
+from robot_msgs.std import Header
 
 from . import msgs
 from .config import BACKEND_ALIASES, ObsbotConfig, make_camera
@@ -48,6 +60,9 @@ from .optics import pinhole_model, zoomed
 DEFAULT_CONFIG = ObsbotConfig(mount=None, image_controls=None, warmup_frames=0)
 #: Each automatic master's manual value (the value under which the controls it governs are writable).
 MANUAL: dict[str, int] = {spec.master: spec.master_manual for spec in TINY_4K if spec.master is not None}
+#: identify's frames before the kept one (auto exposure and white balance settle) and its whole budget (open, settle, close).
+SNAPSHOT_WARMUP_FRAMES = 5
+SNAPSHOT_TIMEOUT_S = 10.0
 
 
 class ObsbotPart(PartBase):
@@ -68,6 +83,7 @@ class ObsbotPart(PartBase):
             raise TypeError(f"{sorted(twin_plugs)} plug robot_models physics into the firmware twin only")
         self._twin_plugs = dict(twin_plugs)  # model= / scene= (robot_models' physics), usb= (its identity): twin only
         self._camera: Any = None
+        self._snapshot: Image | None = None  # read-only: the last identify's frame, carried by every read
         if self.read_only:
             self._stored: dict[str, int] | None = None  # WHY: nothing is ever written back; and nothing opens until used
         else:
@@ -122,7 +138,13 @@ class ObsbotPart(PartBase):
     # ---- the stream
     def _read(self) -> Image:
         if self.read_only:
-            return msgs.idle_image(self.camera.ptz, frame_id=f"{self.name}_optical")
+            idle = msgs.idle_image(self.camera.ptz, frame_id=f"{self.name}_optical")
+            if self._snapshot is None:
+                return idle
+            meta = {**idle.header.meta, "snapshot_stamp": repr(float(self._snapshot.header.stamp)),
+                    **{f"snapshot_{key}": value for key, value in self._snapshot.header.meta.items()}}
+            return Image(data=self._snapshot.data, encoding="bgr8",
+                         header=Header(stamp=idle.header.stamp, frame_id=idle.header.frame_id, meta=meta))
         return msgs.image_from_frame(self.camera.read(with_pose=True), frame_id=f"{self.name}_optical")
 
     def identity(self) -> dict[str, Any]:
@@ -193,8 +215,10 @@ class ObsbotPart(PartBase):
 
     # ---- utilities
     def utilities(self) -> tuple[Any, ...]:
-        # WHY read-only offers check_comms alone: reset reopens and writes controls back, identify reads a frame
-        return tuple(u for u in self.UTILITIES if u.name == "check_comms") if self.read_only else tuple(self.UTILITIES)
+        # WHY read-only offers no reset: it reopens and writes controls back. identify is a viewer's one ask for pixels.
+        if self.read_only:
+            return tuple(u for u in self.UTILITIES if u.name in ("check_comms", "identify"))
+        return tuple(self.UTILITIES)
 
     def _reset(self) -> None:
         self.camera.close()
@@ -202,9 +226,32 @@ class ObsbotPart(PartBase):
         self._write_back(self._stored)
 
     def _identify(self) -> dict[str, Any]:
+        if self.read_only:
+            pool = concurrent.futures.ThreadPoolExecutor(max_workers=1, thread_name_prefix="obsbot snapshot")
+            try:
+                self._snapshot = pool.submit(self._take_snapshot).result(SNAPSHOT_TIMEOUT_S)
+            except concurrent.futures.TimeoutError:
+                raise RuntimeError(f"{self.name!r}: no snapshot within {SNAPSHOT_TIMEOUT_S:g} s") from None
+            finally:
+                pool.shutdown(wait=False, cancel_futures=True)  # WHY no wait: a wedged uvcvideo call must not hold the owner
         frame = self.read()
         return {"kind": self.kind, "stamp": float(frame.header.stamp), "width": int(frame.width),
                 "height": int(frame.height), "mean_level": round(float(frame.data.mean()), 2)}
+
+    def _take_snapshot(self) -> Image:
+        """One frame from a separate, short-lived stream: no control written (the gimbal stays where it is), closed after."""
+
+        config = dataclasses.replace(self.config, controls={}, image_controls=None, warmup_frames=SNAPSHOT_WARMUP_FRAMES)
+        device_path = self.camera.device_path or self.config.device_path  # the node this part's control plane resolved
+        camera = make_camera(dataclasses.replace(config, device_path=device_path), backend=self.backend, **self._twin_plugs)
+        try:
+            camera.open()  # refuses (RuntimeError) when another process holds the stream: a refusal, never a fight
+            image = msgs.image_from_frame(camera.read(with_pose=True), frame_id=f"{self.name}_optical")
+        finally:
+            camera.close()
+        meta = {**image.header.meta, "taken_epoch": repr(time.time())}
+        return Image(data=image.data, encoding="bgr8", header=Header(stamp=time.time(), frame_id=image.header.frame_id,
+                                                                    meta=meta))
 
     def _close(self) -> None:
         if self._camera is not None:
