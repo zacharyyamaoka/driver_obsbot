@@ -46,7 +46,7 @@ for = "DeviceAddress (discovery), CameraSettings and Image (the camera/rgb contr
 name = "robot-models-lib"
 url = "https://github.com/zacharyyamaoka/robot_models"
 kind = "ours"
-for = "the firmware twin's physics (PinholeCameraModel, Scene, JointModel), the CAMERA_RGB outside and the shared driver rulers"
+for = "the firmware twin's physics (PinholeCameraModel, Scene, JointModel) behind its inner contracts"
 
 [[built_on]]
 name = "like_keras"
@@ -59,3 +59,15 @@ name = "v4l-utils (v4l2-ctl, qv4l2)"
 url = "https://git.linuxtv.org/v4l-utils.git"
 kind = "stock"
 for = "the vendor-only checks (D0, D1) and the RobotDx console window"
+
+[[built_on]]
+name = "robot-drivers"
+url = "https://github.com/zacharyyamaoka/robot_drivers"
+kind = "ours"
+for = "the part outsides (CAMERA_RGB) and the shared driver contract, since robot_models PEP 0014"
+
+[[built_on]]
+name = "robot-components"
+url = "https://github.com/zacharyyamaoka/robot_components"
+kind = "ours"
+for = "rung D3 (dev/docs only): the part inside its typed component on the standard robot ports"
