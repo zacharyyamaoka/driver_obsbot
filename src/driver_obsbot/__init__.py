@@ -61,6 +61,7 @@ _EXPORTS: dict[str, str] = {
     "save_mount": "mount",
     "ARCSECONDS_PER_DEGREE": "types",
     "CameraFrame": "types",
+    "EncodedFrame": "types",
     "CameraObservation": "types",
     "CameraStatus": "types",
     "DeviceInfo": "types",

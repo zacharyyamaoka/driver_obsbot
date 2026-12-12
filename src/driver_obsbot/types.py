@@ -174,6 +174,26 @@ class ImageControls:
 
 
 @dataclass(frozen=True)
+class EncodedFrame:
+    """One frame still in the camera's own encoding: a UVC MJPEG frame is a whole JPEG (starts FF D8).
+
+    ``data`` is the encoded bytes (a read-only 1-D ``uint8`` array, copied out of the capture buffer);
+    ``sample_time_s`` is when it was captured on the ``time.monotonic()`` clock (the V4L2 buffer timestamp where the
+    kernel gives one, else when the read returned); ``format`` is "jpeg".
+    """
+
+    data: Any
+    sample_time_s: float
+    format: str = "jpeg"
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "sample_time_s", _finite("sample_time_s", self.sample_time_s))
+        shape = getattr(self.data, "shape", None)
+        if shape is None or len(shape) != 1 or not shape[0]:
+            raise ValueError(f"data must be the encoded bytes (1-D, not empty), got shape {shape!r}")
+
+
+@dataclass(frozen=True)
 class CameraFrame:
     """One captured image plus the pose the camera held when it was taken.
 

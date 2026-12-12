@@ -22,8 +22,9 @@ requires-python = ">=3.12"
 # CAMERA_RGB contract. robot_models needs only numpy + robot_msgs, which robot_msgs already brought.
 # WHY robot-drivers at runtime too (2026-12-11): robot_models PEP 0014 moved the part outsides (CAMERA_RGB, the camera
 # contract, DriverSpec, the driver rulers) to robot_drivers; robot_models keeps the inner physics. As in driver_moteus.
-# robot-msgs >= 0.36.0: robot_drivers imports SwitchCommand (0.35.0); the launched owner crashed on 0.34 (2026-12-11).
-dependencies = ["robot-msgs>=0.37.0", "robot-models-lib>=0.12.0", "robot-drivers>=0.1.0"]
+# robot-msgs >= 0.39.0: the read-only part streams the camera's own JPEG as sensor.CompressedImage (0.39, PEP 0006);
+# robot_drivers imports SwitchCommand (0.35.0); the launched owner crashed on 0.34 (2026-12-11).
+dependencies = ["robot-msgs>=0.39.0", "robot-models-lib>=0.12.0", "robot-drivers>=0.1.0"]
 
 [project.optional-dependencies]
 # Frames (the capture plane) and the twin's synthetic frames. Versions: what bam_ws's lock ran on 2026-12-10;
@@ -84,20 +85,20 @@ docs = [
 # git checkout and which conflicts with the git pin below. One robot_msgs for the whole graph, the same rev as below.
 # WHY the like-keras, robot-diagnostics and robot-state-machine overrides too: robot_components' own sources are local
 # paths (/home/bam/...) that CI does not have; one git rev each for the whole graph, like-keras the same rev as below.
-override-dependencies = ["robot-msgs @ git+https://github.com/zacharyyamaoka/robot_msgs@016b315",
-                         "like-keras @ git+https://github.com/zacharyyamaoka/like_keras@430d3ba",
-                         "robot-diagnostics @ git+https://github.com/zacharyyamaoka/robot_diagnostics@8aa97cb",
-                         "robot-state-machine @ git+https://github.com/zacharyyamaoka/robot_state_machine@499fcad",
+override-dependencies = ["robot-msgs @ git+https://github.com/zacharyyamaoka/robot_msgs@8e31588",
+                         "like-keras @ git+https://github.com/zacharyyamaoka/like_keras@ab83f20",
+                         "robot-diagnostics @ git+https://github.com/zacharyyamaoka/robot_diagnostics@a8d2149",
+                         "robot-state-machine @ git+https://github.com/zacharyyamaoka/robot_state_machine@e89db40",
                          # WHY these two too (2026-12-11): robot_drivers' own sources are local paths; one rev each.
-                         "robot-models-lib @ git+https://github.com/zacharyyamaoka/robot_models@d416fe5",
-                         "robot-components @ git+https://github.com/zacharyyamaoka/robot_components@c5cfeb3"]
+                         "robot-models-lib @ git+https://github.com/zacharyyamaoka/robot_models@e1a0cae",
+                         "robot-components @ git+https://github.com/zacharyyamaoka/robot_components@4e80ffc"]
 
 [tool.uv.sources]
-robot-msgs = { git = "https://github.com/zacharyyamaoka/robot_msgs", rev = "016b315" }  # WHY git, not the local path: CI (docs workflow) has no /home/bam; bump rev with robot_msgs
-robot-models-lib = { git = "https://github.com/zacharyyamaoka/robot_models", rev = "d416fe5" }  # WHY git: as above
-like-keras = { git = "https://github.com/zacharyyamaoka/like_keras", rev = "430d3ba" }  # WHY git: as above (dev only)
-robot-drivers = { git = "https://github.com/zacharyyamaoka/robot_drivers", rev = "a0f43a9" }  # WHY git: as above (the camera contract, DriverSpec, rulers since robot_models PEP 0014)
-robot-components = { git = "https://github.com/zacharyyamaoka/robot_components", rev = "c5cfeb3" }  # dev only (D3); private: CI needs a read token to fetch it
+robot-msgs = { git = "https://github.com/zacharyyamaoka/robot_msgs", rev = "8e31588" }  # WHY git, not the local path: CI (docs workflow) has no /home/bam; bump rev with robot_msgs
+robot-models-lib = { git = "https://github.com/zacharyyamaoka/robot_models", rev = "e1a0cae" }  # WHY git: as above
+like-keras = { git = "https://github.com/zacharyyamaoka/like_keras", rev = "ab83f20" }  # WHY git: as above (dev only)
+robot-drivers = { git = "https://github.com/zacharyyamaoka/robot_drivers", rev = "ea0aa3d" }  # WHY git: as above (the camera contract, DriverSpec, rulers since robot_models PEP 0014)
+robot-components = { git = "https://github.com/zacharyyamaoka/robot_components", rev = "4e80ffc" }  # dev only (D3); private: CI needs a read token to fetch it
 
 [build-system]
 requires = ["hatchling"]

@@ -77,7 +77,7 @@ from .discovery import TINY_4K_DESCRIPTOR, UsbDescriptor, identity_of
 from .families import OBSBOT, CameraFamily
 from .mount import IDENTITY, CameraMount
 from .optics import at_size, pinhole_model, zoomed
-from .types import CameraFrame, CameraObservation, ImageControls, PixelFormat, PtzLimits, PtzState
+from .types import CameraFrame, CameraObservation, EncodedFrame, ImageControls, PixelFormat, PtzLimits, PtzState
 from .v4l2 import (
     _CONTROL_LAYOUT,
     _QUERYCTRL_LAYOUT,
@@ -1143,6 +1143,22 @@ class FirmwareTwin:
         height, width = pixels.shape[:2]
         return CameraFrame(pixels=pixels, width=width, height=height, sample_time_s=time.monotonic(),
                            pixel_format="MJPG", ptz=self.ptz if with_pose else None)
+
+    def read_encoded(self) -> EncodedFrame:
+        """One frame as the real camera's MJPG stream gives it: a whole JPEG (the twin encodes its rendered frame, with
+        OpenCV; the real camera sends its own)."""
+
+        frame = self.read()
+        try:
+            import cv2
+        except ImportError as missing:
+            raise RuntimeError("the twin's encoded frames need OpenCV (driver_obsbot[hardware])") from missing
+        ok, encoded = cv2.imencode(".jpg", numpy.asarray(frame.pixels))
+        if not ok:
+            raise RuntimeError("the twin's frame did not encode as a JPEG")
+        data = encoded.reshape(-1)
+        data.setflags(write=False)
+        return EncodedFrame(data=data, sample_time_s=frame.sample_time_s, format="jpeg")
 
     def observe(self, *, with_pose: bool = False) -> CameraObservation:
         if not self._streaming:

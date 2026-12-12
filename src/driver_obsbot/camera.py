@@ -20,6 +20,7 @@ from .types import (
     ARCSECONDS_PER_DEGREE,
     CameraFrame,
     CameraObservation,
+    EncodedFrame,
     ImageControls,
     PixelFormat,
     PtzLimits,
@@ -150,6 +151,7 @@ class ObsbotPtzCamera:
         self.device_path: str | None = None
         self._controls: V4l2ControlPlane | None = None
         self._capture: Any | None = None
+        self._encoded = False  # the capture hands back the camera's own buffers (read_encoded), not decoded pixels
         self._auto_mount = mount == "auto"
         self._mount: CameraMount = mount if isinstance(mount, CameraMount) else IDENTITY
         #: Which camera family this is (signs, lens); known once the device resolves.
@@ -240,6 +242,7 @@ class ObsbotPtzCamera:
         if self._capture is not None:
             self._capture.release()
             self._capture = None
+        self._encoded = False
         if self._controls is not None:
             self._controls.close()
             self._controls = None
@@ -345,6 +348,9 @@ class ObsbotPtzCamera:
 
         rotation = self._mount.picture_rotation_deg
         capture = self._require_capture()
+        if self._encoded:
+            raise RuntimeError(f"{self.device_path}: this capture hands back encoded frames (read_encoded); "
+                               "open another camera object to read pixels")
         succeeded, pixels = capture.read()
         sample_time_s = time.monotonic()
         if not succeeded or pixels is None:
@@ -365,6 +371,42 @@ class ObsbotPtzCamera:
             pixel_format=self.pixel_format,
             ptz=self.ptz if with_pose else None,
         )
+
+    def read_encoded(self) -> EncodedFrame:
+        """Capture one frame as the camera sent it: an MJPG stream's frame is a whole JPEG, no decode.
+
+        WHY (driver_obsbot PEP 0006, Zach 2026-12-11 "Foxglove level latency"): a viewer paints the camera's own JPEG;
+        decoding to 6 MB of bgr8 and re-encoding it on the way cost latency and CPU. The first call switches this
+        capture to raw buffers (OpenCV V4L2 ``CAP_PROP_CONVERT_RGB`` 0: ``read()`` then returns the buffer the kernel
+        filled), so :meth:`read` refuses on it afterwards. ``sample_time_s`` is the V4L2 buffer timestamp (the
+        kernel's monotonic clock, ``CAP_PROP_POS_MSEC``) when it is plausible, else when the read returned. The mount
+        cannot turn an encoded picture, so a turned mount is refused.
+        """
+
+        if self.pixel_format != "MJPG":
+            raise ValueError(f"{self.device_path}: encoded frames need the MJPG stream, not {self.pixel_format}")
+        if self._mount.picture_rotation_deg:
+            raise ValueError(f"{self.device_path}: the mount turns the picture "
+                             f"{self._mount.picture_rotation_deg} deg; an encoded frame cannot be turned")
+        capture = self._require_capture()
+        opencv = _load_opencv()
+        if not self._encoded:
+            capture.set(opencv.CAP_PROP_CONVERT_RGB, 0)
+            self._encoded = True
+        succeeded, buffer = capture.read()
+        returned = time.monotonic()
+        if not succeeded or buffer is None or not buffer.size:
+            raise RuntimeError(
+                f"{self.device_path}: capture returned no frame. The device may have been "
+                f"unplugged, or another process may have taken the streaming interface."
+            )
+        kernel = float(capture.get(opencv.CAP_PROP_POS_MSEC)) / 1000.0
+        # WHY the check: the buffer stamp is the kernel's monotonic clock (uvcvideo's default); anything else (0, a
+        # driver on another clock) falls back to when the read returned rather than inventing a capture time
+        sample_time_s = kernel if 0.0 <= returned - kernel < 1.0 else returned
+        data = buffer.reshape(-1).copy()  # WHY copy: the backend reuses its buffer on the next read
+        data.setflags(write=False)
+        return EncodedFrame(data=data, sample_time_s=sample_time_s, format="jpeg")
 
     def observe(self, *, with_pose: bool = False) -> CameraObservation:
         """Capture one frame, returning failure as data instead of raising.

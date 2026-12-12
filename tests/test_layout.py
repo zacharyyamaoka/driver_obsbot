@@ -88,14 +88,14 @@ def test_layout_is_bounded_by_its_timeout():
 # ------------------------------------------------------------------------------------------------------------ the part
 
 
-def test_the_read_only_part_never_streams_never_writes_and_refuses_configure():
+def test_the_read_only_part_never_writes_and_refuses_configure():
     part = camera_part("OBSBOT Tiny 4K", device="twin:obsbot", backend="firmware_twin")
     try:
         before = part._controls()
         for _ in range(3):
             image = part.read()
-        assert image.data.size == 0 and "idle" in image.header.meta and "ptz.pan_deg" in image.header.meta
-        assert part.camera._streaming is False  # the twin's open() flag: no stream was ever started
+        assert "ptz.pan_deg" in image.header.meta
+        assert part.camera._streaming is False  # the control-plane camera; the stream is a separate object
         assert [u.name for u in part.utilities()] == ["check_comms", "identify"]
         assert part.run("check_comms").ok
         with pytest.raises(KeyError, match="offers no utility 'reset'"):
@@ -108,17 +108,9 @@ def test_the_read_only_part_never_streams_never_writes_and_refuses_configure():
         part.close()
 
 
-def _idle_again(part, timeout_s: float = 5.0):
-    """The viewer window runs out: wait until the part's stream has closed."""
-
-    deadline = time.monotonic() + timeout_s
-    while part.viewing and time.monotonic() < deadline:
-        time.sleep(0.01)
-    assert not part.viewing, "the viewer stream never closed"
-
-
-def _snapshot_of(part, timeout_s: float = 10.0):
-    """identify only starts the snapshot (off the deployment's tick); poll reads until one carries it."""
+def _frame_of(part, timeout_s: float = 20.0):
+    """The stream starts at the first read (off the deployment's tick); poll reads until one carries pixels.
+    WHY 20 s: one twin frame took over 2 s on a host at load 80 (2026-12-11)."""
 
     deadline = time.monotonic() + timeout_s
     while time.monotonic() < deadline:
@@ -126,105 +118,88 @@ def _snapshot_of(part, timeout_s: float = 10.0):
         if image.data.size:
             return image
         time.sleep(0.01)
-    raise AssertionError("no snapshot arrived")
+    raise AssertionError(f"no frame arrived (stream error: {part._stream_error})")
 
 
-def test_identify_is_one_snapshot_then_idle_again_and_never_moves_the_gimbal(monkeypatch):
-    """A viewer's one ask for pixels (the contract's "Identify (snapshot)", RealSense's idle part d01883f): a separate
-    short stream opens, one frame is kept, the stream closes; every later read carries that frame, still marked idle,
-    and the gimbal and every control are as they were."""
+def test_the_stream_runs_from_the_first_read_and_never_moves_the_gimbal():
+    """driver_obsbot PEP 0006 (Zach, 2026-12-11: "Foxglove level latency"): the first read starts ONE background stream
+    on a separate camera object that writes nothing; it stays open while the part lives; reads carry its newest frame
+    decoded, compressed() its own JPEG, both stamped with the capture time (epoch). close() releases it."""
 
-    import driver_obsbot.part as part_module
-
-    monkeypatch.setattr(part_module, "VIEW_WINDOW_S", 0.2)
     part = camera_part("OBSBOT Tiny 4K", device="twin:obsbot", backend="firmware_twin")
     try:
         before, pose = part._controls(), part.camera.ptz
-        assert part.read().data.size == 0
-        assert part.run("identify").ok
-        image = _snapshot_of(part)
-        _idle_again(part)
+        image = _frame_of(part)
         assert image.data.ndim == 3 and image.data.shape[2] == 3 and image.encoding == "bgr8"
-        assert image.header.meta["stream"] == "idle" and "snapshot_stamp" in image.header.meta
-        assert part.read().data.shape == image.data.shape  # carried by every read until the next identify
-        assert part.camera._streaming is False, "the part's own camera never streams"
-        assert twin_device("twin:obsbot").streamer is None, "the snapshot's stream was released"
-        assert part._controls() == before and part.camera.ptz == pose, "identify moved or reconfigured the camera"
-        again = part.run("identify")  # cheap and the same, as RobotDx's frame watcher asks every 2 s while a page beats
-        assert again.ok and again.values["width"] == image.data.shape[1], again
-        _snapshot_of(part)
-        assert part._controls() == before and part.camera.ptz == pose
+        assert image.header.meta["stream"] == "streaming" and "ptz.pan_deg" in image.header.meta
+        assert abs(image.header.stamp - time.time()) < 30  # epoch, not monotonic
+        frame = part.compressed()
+        assert frame.format == "jpeg" and frame.tobytes()[:2] == b"\xff\xd8"
+        seqs = set()
+        deadline = time.monotonic() + 30
+        while len(seqs) < 3 and time.monotonic() < deadline:
+            seqs.add(part.read().header.meta["frame_seq"])
+            time.sleep(0.02)
+        assert len(seqs) >= 3, "the stream stopped after its first frames"
+        assert part.streaming and twin_device("twin:obsbot").streamer is not None
+        assert part.camera._streaming is False, "the part's own control-plane camera never streams"
+        assert part._controls() == before and part.camera.ptz == pose, "the stream moved or reconfigured the camera"
+        answer = part.run("identify")  # answers from the running stream, opens nothing new
+        assert answer.ok and answer.values["pending"] is False and answer.values["compressed_bytes"] > 0, answer
     finally:
         part.close()
+    assert twin_device("twin:obsbot").streamer is None, "close() released the stream"
 
 
-def test_identify_never_blocks_the_deployments_tick(monkeypatch):
-    """2026-12-11 (the watcher, live): a 1080p snapshot taken inside identify held the component's tick ("31 ticks
-    skipped" on the PIXY's row). identify only starts it; the frame arrives on a later read."""
+def test_reads_never_wait_for_the_stream(monkeypatch):
+    """2026-12-11 (the watcher, live): a 1080p stream opened inside the tick held it ("31 ticks skipped"). The stream
+    opens in its own thread; reads and identify answer at once meanwhile, idle until the first frame."""
 
     part = camera_part("OBSBOT Tiny 4K", device="twin:obsbot", backend="firmware_twin")
-    slow = part._open_view
+    slow = part._open_stream
 
-    def open_slowly():
+    def open_slowly(device_path):
         time.sleep(0.5)
-        return slow()
+        return slow(device_path)
 
-    monkeypatch.setattr(part, "_open_view", open_slowly)
+    monkeypatch.setattr(part, "_open_stream", open_slowly)
     try:
         started = time.monotonic()
+        image = part.read()
         result = part.run("identify")
-        assert result.ok and result.values["pending"] is True
-        assert time.monotonic() - started < 0.1, "identify waited for the snapshot"
-        assert part.run("identify").values["pending"] is True  # one stream at a time: a second ask joins the first
-        assert part.read().data.size == 0  # reads stay idle and quick meanwhile
-        assert _snapshot_of(part).data.size
+        assert time.monotonic() - started < 0.2, "a read or identify waited for the stream"
+        assert image.data.size == 0 and image.header.meta["stream"] == "idle"
+        assert result.ok and result.values["pending"] is True and part.compressed() is None
+        assert _frame_of(part).data.size
     finally:
         part.close()
 
 
-def test_a_viewer_that_keeps_asking_sees_new_frames_from_one_stream(monkeypatch):
-    """The viewer window (part.py docstring, 2026-12-11): asks within VIEW_WINDOW_S keep ONE stream open and reads carry
-    each new frame; with no ask it closes and the part is idle again (the twin's streamer released)."""
+def test_a_stream_another_process_holds_is_a_refusal_said_by_identify(monkeypatch):
+    """Never a fight: the open is tried again every STREAM_RETRY_S, and identify and the reads say why meanwhile."""
 
     import driver_obsbot.part as part_module
 
-    # WHY 5 s: one twin frame took over 2 s on a host at load 80 (2026-12-11); the asks below come every 0.1 s
-    monkeypatch.setattr(part_module, "VIEW_WINDOW_S", 5.0)
+    monkeypatch.setattr(part_module, "STREAM_RETRY_S", 0.05)
     part = camera_part("OBSBOT Tiny 4K", device="twin:obsbot", backend="firmware_twin")
-    opens = []
-    real_open = part._open_view
-    monkeypatch.setattr(part, "_open_view", lambda: opens.append(1) or real_open())
-    try:
-        deadline = time.monotonic() + 10
-        while not part.read().data.size and time.monotonic() < deadline:
-            assert part.run("identify").ok  # a viewer asks while it waits for the first frame too
-            time.sleep(0.05)
-        seqs = set()
-        deadline = time.monotonic() + 10
-        while len(seqs) < 3 and time.monotonic() < deadline:
-            time.sleep(0.1)
-            assert part.run("identify").ok
-            seqs.add(part.read().header.meta["snapshot_seq"])
-        assert len(opens) == 1 and len(seqs) >= 3
-        _idle_again(part, timeout_s=20.0)
-        assert twin_device("twin:obsbot").streamer is None
-    finally:
-        part.close()
+    tries = []
 
-
-def test_a_failed_snapshot_is_the_next_identifys_answer(monkeypatch):
-    part = camera_part("OBSBOT Tiny 4K", device="twin:obsbot", backend="firmware_twin")
-
-    def busy():
+    def busy(device_path):
+        tries.append(1)
         raise RuntimeError("could not open twin:obsbot for capture. Another process may hold the streaming interface")
 
-    monkeypatch.setattr(part, "_open_view", busy)
+    monkeypatch.setattr(part, "_open_stream", busy)
     try:
-        assert part.run("identify").ok  # started
+        part.read()
         deadline = time.monotonic() + 5
         while (answer := part.run("identify")).ok and time.monotonic() < deadline:
             time.sleep(0.01)
         assert not answer.ok and "Another process may hold" in answer.message, answer
+        assert "Another process may hold" in part.read().header.meta["stream_error"]
+        deadline = time.monotonic() + 5
+        while len(tries) < 3 and time.monotonic() < deadline:
+            time.sleep(0.01)
+        assert len(tries) >= 3, "the open is tried again"
     finally:
         part.close()
 
@@ -267,7 +242,7 @@ def test_the_gimbal_never_moves_under_a_running_component():
         before = part._controls()
         time.sleep(0.4)
         assert state.status == "operational"
-        assert state.current_state.data.size == 0 and state.current_state.header.meta["stream"] == "idle"
+        assert state.current_state.header.meta["stream"] in ("idle", "streaming")
         assert isinstance(state.current_config, CameraConfig)
         assert state.diagnostics is not None and state.diagnostics.level in ("ok", "warn")  # warn: stock frame_rate
         assert part._controls() == before
@@ -299,5 +274,5 @@ def test_robotdx_reads_the_camera_through_the_launchers_generic_path():
     component = next(line for line in lines if line.get("name") == "OBSBOT Tiny 4K: component")
     assert component["level"] in ("ok", "warn") and component["mode"] == "operational", component
     reading = next(line for line in lines if line.get("record") == "reading")
-    assert reading["value"]["header"]["meta"]["stream"] == "idle"
+    assert reading["value"]["header"]["meta"]["stream"] in ("idle", "streaming")
     assert "settings" in reading["sources"]

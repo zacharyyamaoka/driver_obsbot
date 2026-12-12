@@ -23,29 +23,23 @@ Two rules of this outside, both the contract's:
   and zoom). WHY those: the OBSBOT keeps its controls through unplug (docs/log/Log.md), so a reopen alone would keep a
   changed exposure; a reset must not move the gimbal.
 
-``read_only=True`` is the plug-in owner's camera (driver_obsbot_owner, robot_drivers PEP 0006: a plug-in owner reads
-only and never streams on launch): it opens the V4L2 control plane alone (``open_controls``: no VIDIOC_STREAMON, no image
-controls written, so a process that holds the stream keeps it), ``read()`` reads the pose the gimbal holds (pan, tilt,
-zoom: control reads, which raise when the camera stopped answering) and returns an Image with NO pixels (0 x 0, stamped
-now, the pose in meta as a real frame carries it, ``meta["idle"]`` saying why), ``configure`` and every utility but
-``check_comms`` and ``identify`` are refused, and nothing is ever written to the device.
+``read_only=True`` is the plug-in owner's camera (driver_obsbot_owner, robot_drivers PEP 0006): it opens the V4L2
+control plane for the pose (``open_controls``: no image controls written), and its stream is a separate camera object
+that writes nothing either (below); ``read()`` reads the pose the gimbal holds (pan, tilt, zoom: control reads, which
+raise when the camera stopped answering) with the newest frame, ``configure`` and every utility but ``check_comms`` and
+``identify`` are refused, and nothing is ever written to the device.
 
-**A viewer asks for pixels with ``identify``** (the contract's standard "Identify (snapshot)"): a SEPARATE, short-lived
-camera object opens the stream with no controls applied (``controls={}``, ``image_controls=None``: nothing written, the
-gimbal untouched), lets auto exposure settle for a few frames, keeps one frame and closes; every later read carries that
-frame, still ``meta["stream"] = "idle"`` with ``meta["snapshot_stamp"]``, until the next identify. identify only STARTS
-the snapshot (a background thread) and answers at once, so the deployment's tick never waits for a stream open; a
-failure (a stream another process holds is a refusal, never a fight) is the next identify's answer. WHY (2026-12-11, RobotDx's frame
-store asks a camera/rgb owner's part for a snapshot while a page is open; driver_realsense idle.py d01883f does the
-same): read-only and idle unless a viewer asks. Decision: docs/peps/0005.
-
-**A viewer keeps the stream warm by asking again** (the viewer window, 2026-12-11): the snapshot's stream stays open for
-``VIEW_WINDOW_S`` after the last identify, and every frame it reads replaces the one reads carry (``meta["snapshot_seq"]``).
-A page that asks once a second sees the camera at its own rate; ``VIEW_WINDOW_S`` after the last ask it closes and the part
-is idle again. No warm-up frames are skipped: exposure settles on screen. WHY (Zach, 2026-12-11: "it takes a really long
-time for the stream to basically show up ... I'm expecting the performance here to basically be like looking inside of a
-Foxglove viewer"): one open + five warm-up frames + close per picture gave one picture every 2 s (io-monitor
-reports/stream-latency-2026-12-11.html).
+**The stream runs while the deployment runs** (driver_obsbot PEP 0006, which supersedes PEP 0005's "idle unless a viewer
+asks" and its viewer window): the first ``read`` starts a background thread that opens a SEPARATE camera object's MJPG
+stream with no controls applied (``controls={}``, ``image_controls=None``: nothing written, the gimbal untouched) and
+keeps it open until ``close``, reading the camera's own JPEG buffers (``read_encoded``: no decode on the way).
+``compressed()`` hands back the newest as a robot_msgs CompressedImage (what robot_components' ``compressed`` port
+publishes, stamped with the capture time in epoch seconds); ``read()`` is the newest frame decoded (``cv2.imdecode``,
+once per new frame, in a decoder thread off the tick), ``meta["stream"] = "streaming"``, the pose the gimbal holds in
+``ptz.*``. Before the first frame a read is the idle, pixel-less Image. A stream another process holds is a refusal,
+never a fight: the thread tries the open again every ``STREAM_RETRY_S`` and ``identify`` answers why. WHY (Zach, 2026-12-11: "we're expecting it to be able to show the
+state and achieve Foxglove level latency"): a viewer window paid a stream open and a cold start on every page view.
+``identify`` answers at once from the running stream (it opens nothing new).
 """
 
 from __future__ import annotations
@@ -57,7 +51,7 @@ from typing import Any
 
 from robot_drivers import camera as camera_contract
 from robot_models.interfaces.base import PartBase
-from robot_msgs.sensor import CameraInfo, CameraConfig, Image
+from robot_msgs.sensor import CameraInfo, CameraConfig, CompressedImage, Image
 from robot_msgs.std import Header
 
 from . import msgs
@@ -69,10 +63,8 @@ from .optics import pinhole_model, zoomed
 DEFAULT_CONFIG = ObsbotConfig(mount=None, image_controls=None, warmup_frames=0)
 #: Each automatic master's manual value (the value under which the controls it governs are writable).
 MANUAL: dict[str, int] = {spec.master: spec.master_manual for spec in TINY_4K if spec.master is not None}
-#: identify's frames before the kept one (auto exposure and white balance settle) and its whole budget (open, settle, close).
-SNAPSHOT_WARMUP_FRAMES = 5
-SNAPSHOT_TIMEOUT_S = 10.0
-VIEW_WINDOW_S = 3.0  # a viewer's identify keeps the stream this long after its last ask (module docstring)
+#: A stream that would not open (another process holds it) or stopped is tried again after this long: never a fight.
+STREAM_RETRY_S = 2.0
 
 
 class ObsbotPart(PartBase):
@@ -93,13 +85,14 @@ class ObsbotPart(PartBase):
             raise TypeError(f"{sorted(twin_plugs)} plug robot_models physics into the firmware twin only")
         self._twin_plugs = dict(twin_plugs)  # model= / scene= (robot_models' physics), usb= (its identity): twin only
         self._camera: Any = None
-        self._snapshot: Image | None = None  # read-only: the last identify's frame, carried by every read
-        self._snapshot_job: threading.Thread | None = None  # the snapshot being taken, off the deployment's tick
-        self._snapshot_started = 0.0
-        self._snapshot_error: str | None = None  # why the last snapshot failed; the next identify's answer
-        self._view_until = 0.0  # monotonic: the viewer window's end
-        self._view_frames = 0  # frames the current viewer stream has read
-        self._view_seq = 0  # every frame any viewer stream read (meta["snapshot_seq"])
+        # read-only: the stream, read in a background thread for the part's life (module docstring)
+        self._stream_job: threading.Thread | None = None
+        self._stream_stop = threading.Event()
+        self._newest: tuple[int, CompressedImage] | None = None  # (frame number, the camera's own frame), swapped whole
+        self._decoded: tuple[int, Image] | None = None  # the newest frame's pixels, decoded once (the decoder thread)
+        self._decode_job: threading.Thread | None = None
+        self._frame_ready = threading.Event()
+        self._stream_error: str | None = None  # why the stream is not running (open refused, stopped); identify says it
         if self.read_only:
             self._stored: dict[str, int] | None = None  # WHY: nothing is ever written back; and nothing opens until used
         else:
@@ -155,14 +148,115 @@ class ObsbotPart(PartBase):
     def _read(self) -> Image:
         if self.read_only:
             idle = msgs.idle_image(self.camera.ptz, frame_id=f"{self.name}_optical")
-            if self._snapshot is None:
+            self._ensure_stream()
+            decoded = self._decoded
+            if decoded is None:
+                if self._stream_error is not None:
+                    return idle.replace(header=idle.header.replace(meta={**idle.header.meta,
+                                                                         "stream_error": self._stream_error}))
                 return idle
-            meta = {**idle.header.meta, "snapshot_stamp": repr(float(self._snapshot.header.stamp)),
-                    "snapshot_seq": str(self._view_seq),
-                    **{f"snapshot_{key}": value for key, value in self._snapshot.header.meta.items()}}
-            return Image(data=self._snapshot.data, encoding="bgr8",
-                         header=Header(stamp=idle.header.stamp, frame_id=idle.header.frame_id, meta=meta))
+            pixels = decoded[1]
+            meta = {**pixels.header.meta, **{key: value for key, value in idle.header.meta.items()
+                                             if key.startswith("ptz.")}}
+            if self._stream_error is not None:  # the stream stopped after this frame: it is getting old, say why
+                meta["stream_error"] = self._stream_error
+            return pixels.replace(header=pixels.header.replace(meta=meta))
         return msgs.image_from_frame(self.camera.read(with_pose=True), frame_id=f"{self.name}_optical")
+
+    def compressed(self) -> CompressedImage | None:
+        """The camera's newest frame as it sent it (a JPEG), stamped with its capture time (epoch s); None before the
+        first frame, and on a writer part (it reads pixels synchronously). What robot_components' CameraComponent
+        publishes on its ``compressed`` port (robot_components PEP 0008)."""
+
+        if not self.read_only:
+            return None
+        self._ensure_stream()
+        newest = self._newest
+        return None if newest is None else newest[1]
+
+    def _decode(self, newest: tuple[int, CompressedImage]) -> None:
+        """The frame decoded to bgr8 (``cv2.imdecode``), kept for reads; a later read re-stamps it, no copy."""
+
+        frame = newest[1]
+        image = frame.decode("bgr8")
+        image = image.replace(header=Header(stamp=frame.header.stamp, frame_id=frame.header.frame_id,
+                                            meta={"stream": "streaming", "clock": "epoch", "pixel_format": "MJPG",
+                                                  "frame_seq": str(newest[0]), "compressed_bytes": str(frame.data.size),
+                                                  **frame.header.meta}))
+        self._decoded = (newest[0], image)
+
+    # ---- the stream (read-only part): one background reader for the part's life
+    @property
+    def streaming(self) -> bool:
+        """The background stream thread is running (opening, reading, or waiting to retry a refused open)."""
+
+        job = self._stream_job
+        return job is not None and job.is_alive()
+
+    def _ensure_stream(self) -> None:
+        if self.streaming or self._closed:
+            return
+        device_path = self.camera.device_path or self.config.device_path  # resolved here, on the caller's thread
+        self._stream_stop.clear()
+        self._stream_job = threading.Thread(target=self._stream_in_background, args=(device_path,),
+                                            name=f"{self.name} stream", daemon=True)  # WHY daemon: a wedged uvcvideo
+        self._stream_job.start()                                                   # call must not hold exit
+        # WHY a decoder thread of its own: a 1080p decode took 20-40 ms at load 60 (2026-12-11), more than a 50 Hz tick
+        # and close to a frame period; here it never delays a tick or the next read, and decodes the NEWEST frame once
+        # (frames that arrive while it works are skipped, never queued). cv2.imdecode releases the GIL.
+        if self._decode_job is None or not self._decode_job.is_alive():
+            self._decode_job = threading.Thread(target=self._decode_in_background, name=f"{self.name} decode",
+                                                daemon=True)
+            self._decode_job.start()
+
+    def _decode_in_background(self) -> None:
+        while not self._stream_stop.is_set():
+            self._frame_ready.wait(0.5)
+            self._frame_ready.clear()
+            newest, decoded = self._newest, self._decoded
+            if newest is None or (decoded is not None and decoded[0] == newest[0]):
+                continue
+            try:
+                self._decode(newest)
+            except Exception as error:  # noqa: BLE001  WHY: a frame that does not decode is said, the next one tried
+                self._stream_error = f"decode: {type(error).__name__}: {error}"
+
+    def _stream_in_background(self, device_path: Any) -> None:
+        frame_id = f"{self.name}_optical"
+        number = 0
+        while not self._stream_stop.is_set():
+            camera = None
+            try:
+                camera = self._open_stream(device_path)
+                while not self._stream_stop.is_set():
+                    encoded = camera.read_encoded()
+                    # epoch: the monotonic capture time moved over (robot_msgs stamps are epoch seconds)
+                    taken = time.time() - (time.monotonic() - float(encoded.sample_time_s))
+                    number += 1
+                    self._newest = (number, CompressedImage(data=encoded.data, format=encoded.format,
+                                                            header=Header(stamp=taken, frame_id=frame_id)))
+                    self._frame_ready.set()
+                    self._stream_error = None
+            except Exception as error:  # noqa: BLE001  WHY: said by reads and identify, never lost in a thread
+                self._stream_error = f"{type(error).__name__}: {error}"
+            finally:
+                if camera is not None:
+                    camera.close()
+            self._stream_stop.wait(STREAM_RETRY_S)
+
+    def _open_stream(self, device_path: Any) -> Any:
+        """A separate camera with its stream open: no control written (the gimbal stays where it is). Refuses
+        (RuntimeError) when another process holds the stream: a refusal, never a fight."""
+
+        config = dataclasses.replace(self.config, controls={}, image_controls=None, warmup_frames=0,
+                                     device_path=device_path)
+        camera = make_camera(config, backend=self.backend, **self._twin_plugs)
+        try:
+            camera.open()
+        except BaseException:
+            camera.close()
+            raise
+        return camera
 
     def identity(self) -> dict[str, Any]:
         """Who the camera says it is (its USB descriptor; the twin's is seeded with ``usb=``): manufacturer, model,
@@ -244,98 +338,37 @@ class ObsbotPart(PartBase):
 
     def _identify(self) -> dict[str, Any]:
         if self.read_only:
-            return self._start_snapshot()
+            return self._stream_answer()
         frame = self.read()
         return {"kind": self.kind, "stamp": float(frame.header.stamp), "width": int(frame.width),
                 "height": int(frame.height), "mean_level": round(float(frame.data.mean()), 2)}
 
-    @property
-    def viewing(self) -> bool:
-        job = self._snapshot_job
-        return job is not None and job.is_alive()
+    def _stream_answer(self) -> dict[str, Any]:
+        """identify on the read-only part: what the running stream holds, at once (no new stream, no wait). A stream
+        that never gave a frame because the open was refused raises its reason, so the utility result says why."""
 
-    def _start_snapshot(self) -> dict[str, Any]:
-        """identify on the read-only part: START the viewer stream (or keep it open) and answer at once; reads carry
-        its newest frame.
-
-        WHY not wait (2026-12-11, the watcher, live): a 1080p snapshot taken inside identify held the component's tick
-        ("31 ticks skipped" on the PIXY's row). One stream at a time: an ask while it runs extends its window. A failed
-        stream is the next identify's answer (raised, so the utility result says why)."""
-
-        if self._snapshot_error is not None:
-            why, self._snapshot_error = self._snapshot_error, None
-            raise RuntimeError(why)
-        self._view_until = time.monotonic() + VIEW_WINDOW_S
-        if self.viewing:
-            if not self._view_frames and time.monotonic() - self._snapshot_started > SNAPSHOT_TIMEOUT_S:
-                raise RuntimeError(f"{self.name!r}: the snapshot has not answered for {SNAPSHOT_TIMEOUT_S:g} s")
-        else:
-            self._snapshot_started, self._view_frames = time.monotonic(), 0
-            self._snapshot_job = threading.Thread(target=self._snapshot_in_background, name=f"{self.name} snapshot",
-                                                  daemon=True)  # WHY daemon: a wedged uvcvideo call must not hold exit
-            self._snapshot_job.start()
-        last = self._snapshot
-        values: dict[str, Any] = {"kind": self.kind, "pending": not self._view_frames, "viewer_window_s": VIEW_WINDOW_S}
-        if last is not None:
-            values |= {"stamp": float(last.header.stamp), "width": int(last.data.shape[1]),
-                       "height": int(last.data.shape[0])}
+        self._ensure_stream()
+        newest = self._newest
+        if newest is None and self._stream_error is not None:
+            raise RuntimeError(self._stream_error)
+        values: dict[str, Any] = {"kind": self.kind, "pending": newest is None, "streaming": self.streaming}
+        if newest is not None:
+            number, frame = newest
+            values |= {"stamp": float(frame.header.stamp), "frame_seq": number, "format": frame.format,
+                       "compressed_bytes": int(frame.data.size)}
+            decoded = self._decoded
+            if decoded is not None:
+                values |= {"width": int(decoded[1].data.shape[1]), "height": int(decoded[1].data.shape[0])}
+        if self._stream_error is not None:
+            values["stream_error"] = self._stream_error
         return values
 
-    def _snapshot_in_background(self) -> None:
-        try:
-            camera = self._open_view()
-            try:
-                while True:
-                    self._snapshot = self._view_frame(camera)
-                    self._view_frames += 1
-                    self._view_seq += 1
-                    if time.monotonic() > self._view_until or self._closed:
-                        break
-            finally:
-                camera.close()
-        except Exception as error:  # noqa: BLE001  WHY: reported by the next identify, never lost in a thread
-            self._snapshot_error = f"{type(error).__name__}: {error}"
-
-    def _open_view(self) -> Any:
-        """A separate camera with its stream open: no control written (the gimbal stays where it is). Refuses
-        (RuntimeError) when another process holds the stream: a refusal, never a fight."""
-
-        config = dataclasses.replace(self.config, controls={}, image_controls=None, warmup_frames=0)
-        device_path = self.camera.device_path or self.config.device_path  # the node this part's control plane resolved
-        camera = make_camera(dataclasses.replace(config, device_path=device_path), backend=self.backend, **self._twin_plugs)
-        try:
-            camera.open()
-        except BaseException:
-            camera.close()
-            raise
-        return camera
-
-    def _view_frame(self, camera: Any) -> Image:
-        """One frame of the viewer stream, stamped when it was read (epoch: the monotonic sample time moved over)."""
-
-        frame = camera.read()
-        image = msgs.image_from_frame(frame, frame_id=f"{self.name}_optical")
-        taken = time.time() - (time.monotonic() - float(frame.sample_time_s))
-        meta = {**image.header.meta, "taken_epoch": repr(taken)}
-        return Image(data=image.data, encoding="bgr8", header=Header(stamp=taken, frame_id=image.header.frame_id, meta=meta))
-
-    def _take_snapshot(self) -> Image:
-        """One frame from a separate, short-lived stream (warm-up frames first): no control written, closed after."""
-
-        config = dataclasses.replace(self.config, controls={}, image_controls=None, warmup_frames=SNAPSHOT_WARMUP_FRAMES)
-        device_path = self.camera.device_path or self.config.device_path
-        camera = make_camera(dataclasses.replace(config, device_path=device_path), backend=self.backend, **self._twin_plugs)
-        try:
-            camera.open()
-            return self._view_frame(camera)
-        finally:
-            camera.close()
-
     def _close(self) -> None:
-        self._view_until = 0.0
-        job = self._snapshot_job
-        if job is not None and job.is_alive():
-            job.join(2.0)
+        self._stream_stop.set()
+        self._frame_ready.set()
+        for job in (self._stream_job, self._decode_job):
+            if job is not None and job.is_alive():
+                job.join(2.0)
         if self._camera is not None:
             self._camera.close()
 

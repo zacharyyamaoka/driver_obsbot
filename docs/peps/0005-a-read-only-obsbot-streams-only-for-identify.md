@@ -3,11 +3,11 @@ type: decision
 id: "0005"
 title: "A read-only OBSBOT streams only for identify: one snapshot on a viewer's ask, the gimbal untouched"
 package: driver_obsbot
-status: accepted
+status: superseded
 date: 2026-12-11
 decided_by: agent (driver_obsbot lane), following the Device connectivity system's rule "read-only and idle unless a viewer asks" and driver_realsense's idle part (d01883f)
 supersedes:
-superseded_by:
+superseded_by: "[[0006-a-camera-deployment-streams-continuously-while-it-runs]]"
 related: ["[[0004-a-plugged-obsbot-is-a-read-only-idle-part]]", "[[Decisions/io-monitor/0012-robotdx-reaches-a-part-only-through-its-like|io-monitor 0012]]"]
 tags: [decision]
 ---
