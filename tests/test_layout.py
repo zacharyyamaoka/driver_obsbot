@@ -188,7 +188,8 @@ def test_a_viewer_that_keeps_asking_sees_new_frames_from_one_stream(monkeypatch)
 
     import driver_obsbot.part as part_module
 
-    monkeypatch.setattr(part_module, "VIEW_WINDOW_S", 0.4)
+    # WHY 5 s: one twin frame took over 2 s on a host at load 80 (2026-12-11); the asks below come every 0.1 s
+    monkeypatch.setattr(part_module, "VIEW_WINDOW_S", 5.0)
     part = camera_part("OBSBOT Tiny 4K", device="twin:obsbot", backend="firmware_twin")
     opens = []
     real_open = part._open_view
@@ -199,12 +200,13 @@ def test_a_viewer_that_keeps_asking_sees_new_frames_from_one_stream(monkeypatch)
             assert part.run("identify").ok  # a viewer asks while it waits for the first frame too
             time.sleep(0.05)
         seqs = set()
-        for _ in range(5):
+        deadline = time.monotonic() + 10
+        while len(seqs) < 3 and time.monotonic() < deadline:
             time.sleep(0.1)
             assert part.run("identify").ok
             seqs.add(part.read().header.meta["snapshot_seq"])
         assert len(opens) == 1 and len(seqs) >= 3
-        _idle_again(part)
+        _idle_again(part, timeout_s=20.0)
         assert twin_device("twin:obsbot").streamer is None
     finally:
         part.close()
