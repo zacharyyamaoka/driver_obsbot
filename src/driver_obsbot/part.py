@@ -33,16 +33,17 @@ now, the pose in meta as a real frame carries it, ``meta["idle"]`` saying why), 
 **A viewer asks for pixels with ``identify``** (the contract's standard "Identify (snapshot)"): a SEPARATE, short-lived
 camera object opens the stream with no controls applied (``controls={}``, ``image_controls=None``: nothing written, the
 gimbal untouched), lets auto exposure settle for a few frames, keeps one frame and closes; every later read carries that
-frame, still ``meta["stream"] = "idle"`` with ``meta["snapshot_stamp"]``, until the next identify. Bounded by
-``SNAPSHOT_TIMEOUT_S``; a stream another process holds is a refusal, never a fight. WHY (2026-12-11, RobotDx's frame
+frame, still ``meta["stream"] = "idle"`` with ``meta["snapshot_stamp"]``, until the next identify. identify only STARTS
+the snapshot (a background thread) and answers at once, so the deployment's tick never waits for a stream open; a
+failure (a stream another process holds is a refusal, never a fight) is the next identify's answer. WHY (2026-12-11, RobotDx's frame
 store asks a camera/rgb owner's part for a snapshot while a page is open; driver_realsense idle.py d01883f does the
 same): read-only and idle unless a viewer asks. Decision: docs/peps/0005.
 """
 
 from __future__ import annotations
 
-import concurrent.futures
 import dataclasses
+import threading
 import time
 from typing import Any
 
@@ -84,6 +85,9 @@ class ObsbotPart(PartBase):
         self._twin_plugs = dict(twin_plugs)  # model= / scene= (robot_models' physics), usb= (its identity): twin only
         self._camera: Any = None
         self._snapshot: Image | None = None  # read-only: the last identify's frame, carried by every read
+        self._snapshot_job: threading.Thread | None = None  # the snapshot being taken, off the deployment's tick
+        self._snapshot_started = 0.0
+        self._snapshot_error: str | None = None  # why the last snapshot failed; the next identify's answer
         if self.read_only:
             self._stored: dict[str, int] | None = None  # WHY: nothing is ever written back; and nothing opens until used
         else:
@@ -227,16 +231,42 @@ class ObsbotPart(PartBase):
 
     def _identify(self) -> dict[str, Any]:
         if self.read_only:
-            pool = concurrent.futures.ThreadPoolExecutor(max_workers=1, thread_name_prefix="obsbot snapshot")
-            try:
-                self._snapshot = pool.submit(self._take_snapshot).result(SNAPSHOT_TIMEOUT_S)
-            except concurrent.futures.TimeoutError:
-                raise RuntimeError(f"{self.name!r}: no snapshot within {SNAPSHOT_TIMEOUT_S:g} s") from None
-            finally:
-                pool.shutdown(wait=False, cancel_futures=True)  # WHY no wait: a wedged uvcvideo call must not hold the owner
+            return self._start_snapshot()
         frame = self.read()
         return {"kind": self.kind, "stamp": float(frame.header.stamp), "width": int(frame.width),
                 "height": int(frame.height), "mean_level": round(float(frame.data.mean()), 2)}
+
+    def _start_snapshot(self) -> dict[str, Any]:
+        """identify on the read-only part: START one snapshot and answer at once; a later read carries the frame.
+
+        WHY not wait (2026-12-11, the watcher, live): a 1080p snapshot taken inside identify held the component's tick
+        ("31 ticks skipped" on the PIXY's row). One snapshot at a time: an ask while one is being taken joins it. A
+        failed snapshot is the next identify's answer (raised, so the utility result says why)."""
+
+        if self._snapshot_error is not None:
+            why, self._snapshot_error = self._snapshot_error, None
+            raise RuntimeError(why)
+        job = self._snapshot_job
+        if job is not None and job.is_alive():
+            if time.monotonic() - self._snapshot_started > SNAPSHOT_TIMEOUT_S:
+                raise RuntimeError(f"{self.name!r}: the snapshot has not answered for {SNAPSHOT_TIMEOUT_S:g} s")
+        else:
+            self._snapshot_started = time.monotonic()
+            self._snapshot_job = threading.Thread(target=self._snapshot_in_background, name=f"{self.name} snapshot",
+                                                  daemon=True)  # WHY daemon: a wedged uvcvideo call must not hold exit
+            self._snapshot_job.start()
+        last = self._snapshot
+        values: dict[str, Any] = {"kind": self.kind, "pending": True}
+        if last is not None:
+            values |= {"stamp": float(last.header.stamp), "width": int(last.data.shape[1]),
+                       "height": int(last.data.shape[0])}
+        return values
+
+    def _snapshot_in_background(self) -> None:
+        try:
+            self._snapshot = self._take_snapshot()
+        except Exception as error:  # noqa: BLE001  WHY: reported by the next identify, never lost in a thread
+            self._snapshot_error = f"{type(error).__name__}: {error}"
 
     def _take_snapshot(self) -> Image:
         """One frame from a separate, short-lived stream: no control written (the gimbal stays where it is), closed after."""

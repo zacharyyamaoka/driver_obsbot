@@ -48,3 +48,7 @@ identify. `configure` and `reset` stay refused.
   is the expected load. Repeated identifies leave the controls and the pose unchanged (the test asserts it twice).
 - Proof: `tests/test_layout.py::test_identify_is_one_snapshot_then_idle_again_and_never_moves_the_gimbal` on the firmware
   twin (pixels, still idle, the twin's stream released, controls and pose unchanged after two identifies).
+- Same day, from the live RobotDx check: a snapshot taken inside identify held the deployment's tick ("31 ticks skipped"
+  on the PIXY's row), so identify now only starts the snapshot on a background thread and answers at once
+  (`_start_snapshot`); the frame arrives on a later read, and a failure is the next identify's answer. Proof:
+  `test_identify_never_blocks_the_deployments_tick`, `test_a_failed_snapshot_is_the_next_identifys_answer`.

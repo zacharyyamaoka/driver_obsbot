@@ -108,6 +108,18 @@ def test_the_read_only_part_never_streams_never_writes_and_refuses_configure():
         part.close()
 
 
+def _snapshot_of(part, timeout_s: float = 10.0):
+    """identify only starts the snapshot (off the deployment's tick); poll reads until one carries it."""
+
+    deadline = time.monotonic() + timeout_s
+    while time.monotonic() < deadline:
+        image = part.read()
+        if image.data.size:
+            return image
+        time.sleep(0.01)
+    raise AssertionError("no snapshot arrived")
+
+
 def test_identify_is_one_snapshot_then_idle_again_and_never_moves_the_gimbal():
     """A viewer's one ask for pixels (the contract's "Identify (snapshot)", RealSense's idle part d01883f): a separate
     short stream opens, one frame is kept, the stream closes; every later read carries that frame, still marked idle,
@@ -117,17 +129,59 @@ def test_identify_is_one_snapshot_then_idle_again_and_never_moves_the_gimbal():
     try:
         before, pose = part._controls(), part.camera.ptz
         assert part.read().data.size == 0
-        result = part.run("identify")
-        assert result.ok and result.values["width"] > 0 and result.values["height"] > 0, result
-        image = part.read()
-        assert image.data.ndim == 3 and image.data.shape[2] == 3 and image.data.size > 0 and image.encoding == "bgr8"
+        assert part.run("identify").ok
+        image = _snapshot_of(part)
+        assert image.data.ndim == 3 and image.data.shape[2] == 3 and image.encoding == "bgr8"
         assert image.header.meta["stream"] == "idle" and "snapshot_stamp" in image.header.meta
         assert part.read().data.shape == image.data.shape  # carried by every read until the next identify
         assert part.camera._streaming is False, "the part's own camera never streams"
         assert twin_device("twin:obsbot").streamer is None, "the snapshot's stream was released"
         assert part._controls() == before and part.camera.ptz == pose, "identify moved or reconfigured the camera"
-        part.run("identify")  # again: cheap and the same, as RobotDx's frame watcher asks every 2 s while a page beats
+        again = part.run("identify")  # cheap and the same, as RobotDx's frame watcher asks every 2 s while a page beats
+        assert again.ok and again.values["width"] == image.data.shape[1], again
+        _snapshot_of(part)
         assert part._controls() == before and part.camera.ptz == pose
+    finally:
+        part.close()
+
+
+def test_identify_never_blocks_the_deployments_tick(monkeypatch):
+    """2026-12-11 (the watcher, live): a 1080p snapshot taken inside identify held the component's tick ("31 ticks
+    skipped" on the PIXY's row). identify only starts it; the frame arrives on a later read."""
+
+    part = camera_part("OBSBOT Tiny 4K", device="twin:obsbot", backend="firmware_twin")
+    slow = part._take_snapshot
+
+    def take_slowly():
+        time.sleep(0.5)
+        return slow()
+
+    monkeypatch.setattr(part, "_take_snapshot", take_slowly)
+    try:
+        started = time.monotonic()
+        result = part.run("identify")
+        assert result.ok and result.values["pending"] is True
+        assert time.monotonic() - started < 0.1, "identify waited for the snapshot"
+        assert part.run("identify").values["pending"] is True  # one snapshot at a time: a second ask joins the first
+        assert part.read().data.size == 0  # reads stay idle and quick meanwhile
+        assert _snapshot_of(part).data.size
+    finally:
+        part.close()
+
+
+def test_a_failed_snapshot_is_the_next_identifys_answer(monkeypatch):
+    part = camera_part("OBSBOT Tiny 4K", device="twin:obsbot", backend="firmware_twin")
+
+    def busy():
+        raise RuntimeError("could not open twin:obsbot for capture. Another process may hold the streaming interface")
+
+    monkeypatch.setattr(part, "_take_snapshot", busy)
+    try:
+        assert part.run("identify").ok  # started
+        deadline = time.monotonic() + 5
+        while (answer := part.run("identify")).ok and time.monotonic() < deadline:
+            time.sleep(0.01)
+        assert not answer.ok and "Another process may hold" in answer.message, answer
     finally:
         part.close()
 

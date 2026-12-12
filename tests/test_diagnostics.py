@@ -298,9 +298,12 @@ def test_the_declaration_matches_the_plugins_period_and_uses_describe_matches():
     import tomllib
 
     declaration = tomllib.loads(PLUGIN_TOML.read_text())
-    if LIVE_PLUGIN_TOML.is_file():  # the live one keeps the same plugin name and period (only its command moves)
+    if LIVE_PLUGIN_TOML.is_file():
+        # WHY (2026-12-11, io-monitor 1dd9ed4): the live declaration reads the camera through its like_keras deployment
+        # (driver_obsbot:from_device, a component), no longer through this subprocess; only the plugin name is shared.
         live = tomllib.loads(LIVE_PLUGIN_TOML.read_text())
-        assert live["name"] == declaration["name"] and live["period_s"] == declaration["period_s"]
+        assert live["name"] == declaration["name"]
+        assert live.get("kind") == "component" and live["component"]["owner"] == "driver_obsbot:from_device"
     assert declaration["name"] == diagnostics.PLUGIN and declaration["enabled"] is True
     assert declaration["period_s"] == diagnostics.DIAGNOSE_PERIOD_S
     assert "matches" not in declaration and "exclusive" not in declaration
