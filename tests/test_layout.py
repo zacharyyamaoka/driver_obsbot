@@ -18,7 +18,7 @@ from pathlib import Path
 
 import pytest
 from robot_msgs.control import Usb
-from robot_msgs.sensor import CameraSettings
+from robot_msgs.sensor import CameraConfig
 
 from driver_obsbot.discovery import TINY_4K_DESCRIPTOR
 from driver_obsbot.layout import CAMERA_PART, TWIN_ADDRESS, Seams, camera_part, device_key, layout, resolve
@@ -101,7 +101,7 @@ def test_the_read_only_part_never_streams_never_writes_and_refuses_configure():
         with pytest.raises(KeyError, match="offers no utility 'reset'"):
             part.run("reset")  # reset reopens and writes controls back: not offered
         with pytest.raises(ValueError, match="read-only"):
-            part.configure(CameraSettings(auto_exposure=False))
+            part.configure(CameraConfig(auto_exposure=False))
         assert part._controls() == before
         assert part.identity()["model"] == "OBSBOT Tiny 4K"
     finally:
@@ -225,7 +225,7 @@ def test_the_gimbal_never_moves_under_a_running_component():
         time.sleep(0.4)
         assert state.status == "operational"
         assert state.current_state.data.size == 0 and state.current_state.header.meta["stream"] == "idle"
-        assert isinstance(state.current_config, CameraSettings)
+        assert isinstance(state.current_config, CameraConfig)
         assert state.diagnostics is not None and state.diagnostics.level in ("ok", "warn")  # warn: stock frame_rate
         assert part._controls() == before
         assert part.camera._streaming is False

@@ -9,7 +9,7 @@ doesn't care".
 
 ```mermaid
 flowchart TB
-  user([your code / like_keras / RobotDx]) --> outer{{"OUTSIDE contract: robot_models CAMERA_RGB<br/>ObsbotPart: read() Image, configure(CameraSettings)"}}
+  user([your code / like_keras / RobotDx]) --> outer{{"OUTSIDE contract: robot_models CAMERA_RGB<br/>ObsbotPart: read() Image, configure(CameraConfig)"}}
   outer --> driver["driver: ObsbotPtzCamera API<br/>(PTZ, conf_*, image controls; V4l2ControlPlane)"]
   driver -- real --> device[(OBSBOT Tiny 4K<br/>uvcvideo ioctl, /dev/videoN)]
   driver -- twin --> firmware["firmware twin: a copy of the device's software<br/>pure step over the control table; gimbal slew + position loop;<br/>digital zoom; auto exposure; float -> BGR read-out"]

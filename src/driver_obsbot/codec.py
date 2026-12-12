@@ -13,7 +13,7 @@ robot_msgs          vendor shape (plain data, the driver's real path)     conver
 ``Image`` (bgr8)    :class:`~driver_obsbot.types.CameraFrame`: BGR uint8   ``msgs.frame_from_image`` /
                     (H, W, 3), what OpenCV's V4L2 capture hands the        ``msgs.image_from_frame``
                     driver after decoding the camera's MJPG / YUYV
-``CameraSettings``  ``{"controls": {v4l2 name: int}, "timeperframe":     ``msgs.controls_from_settings`` /
+``CameraConfig``  ``{"controls": {v4l2 name: int}, "timeperframe":     ``msgs.controls_from_settings`` /
                     (1, fps) | None}``: V4L2 control values in their      ``msgs.settings_from_controls``; ranges,
                     own units (exposure_time_absolute in 100 us,          steps and menus from ``controls.BY_NAME``
                     white_balance_temperature_k in K, focus_absolute)     (``kernel_write_value``)
@@ -26,7 +26,7 @@ Refused (ValueError), never silently dropped:
 - an ``Image`` that is not ``bgr8``. WHY: the camera's wire formats are lossy from here: MJPG is JPEG-compressed and
   YUYV is 4:2:2 chroma-subsampled, so bgr8 -> MJPG/YUYV bytes -> bgr8 would not come back equal. The driver never
   holds those bytes either (OpenCV decodes them inside ``VideoCapture.read``), so the codec's frame is the decoded one.
-- a ``CameraSettings`` value outside its V4L2 control's min/max, off its step or off its menu (the rows of
+- a ``CameraConfig`` value outside its V4L2 control's min/max, off its step or off its menu (the rows of
   ``controls.TINY_4K``); an exposure time that is not a whole number of 100 us counts; ``gain`` (the Tiny 4K's gain is
   1..48 device units with no measured dB scale, so ``msgs`` leaves it None) and ``gamma`` (no such control);
   a ``frame_rate`` that is not a whole number of frames per second (OpenCV's V4L2 backend writes ``timeperframe`` as
@@ -47,7 +47,7 @@ from collections.abc import Mapping
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
-from robot_msgs.sensor import CameraInfo, CameraSettings, Image
+from robot_msgs.sensor import CameraInfo, CameraConfig, Image
 from robot_msgs.std import Header
 
 from .controls import BY_NAME, kernel_write_value
@@ -62,7 +62,7 @@ if TYPE_CHECKING:  # WHY: robot_drivers is the rulers' package (private), not a 
 FRAME_ENCODING = "bgr8"
 
 
-# --- CameraSettings <-> V4L2 controls --------------------------------------------------------------------------------
+# --- CameraConfig <-> V4L2 controls --------------------------------------------------------------------------------
 
 
 def _check_control(name: str, value: int) -> int:
@@ -93,13 +93,13 @@ def _whole(name: str, value: float, unit: str) -> int:
     return count
 
 
-def settings_to_vendor(settings: CameraSettings) -> dict[str, Any]:
+def settings_to_vendor(settings: CameraConfig) -> dict[str, Any]:
     """``{"controls": {...}, "timeperframe": (1, fps) | None}`` for ``settings``, or ValueError for what would be lost."""
 
     if settings.gain is not None:
-        raise ValueError("CameraSettings.gain (dB) has no Tiny 4K control: its gain is 1..48 device units, no dB scale")
+        raise ValueError("CameraConfig.gain (dB) has no Tiny 4K control: its gain is 1..48 device units, no dB scale")
     if settings.gamma is not None:
-        raise ValueError("CameraSettings.gamma has no Tiny 4K control")
+        raise ValueError("CameraConfig.gamma has no Tiny 4K control")
     if settings.exposure_time is not None:
         _whole("exposure_time", settings.exposure_time / EXPOSURE_UNIT_S, "100-us counts")
     if settings.white_balance is not None:
@@ -115,8 +115,8 @@ def settings_to_vendor(settings: CameraSettings) -> dict[str, Any]:
     return {"controls": controls, "timeperframe": timeperframe}
 
 
-def settings_from_vendor(vendor: Mapping[str, Any]) -> CameraSettings:
-    """Back: the V4L2 control values (and frame interval) as robot_msgs ``CameraSettings``."""
+def settings_from_vendor(vendor: Mapping[str, Any]) -> CameraConfig:
+    """Back: the V4L2 control values (and frame interval) as robot_msgs ``CameraConfig``."""
 
     controls = {}
     for name, value in vendor["controls"].items():
@@ -183,7 +183,7 @@ def to_vendor(message: Any) -> Any:
 
     if isinstance(message, Image):
         return image_to_vendor(message)
-    if isinstance(message, CameraSettings):
+    if isinstance(message, CameraConfig):
         return settings_to_vendor(message)
     if isinstance(message, CameraInfo):
         return info_to_vendor(message)
@@ -195,7 +195,7 @@ def from_vendor(vendor: Any, kind: type) -> Any:
 
     if kind is Image:
         return image_from_frame(vendor)
-    if kind is CameraSettings:
+    if kind is CameraConfig:
         return settings_from_vendor(vendor)
     if kind is CameraInfo:
         return info_from_vendor(vendor)
@@ -218,10 +218,10 @@ def samples() -> tuple[Any, ...]:
     lens = pinhole_model(1280, 720)
     return (
         _sample_image(),
-        CameraSettings(auto_exposure=False, exposure_time=0.008, auto_white_balance=False, white_balance=4500.0,
+        CameraConfig(auto_exposure=False, exposure_time=0.008, auto_white_balance=False, white_balance=4500.0,
                        focus=30.0, frame_rate=30.0, header=Header(meta={"v4l2.focus_automatic_continuous": "0"})),
-        CameraSettings(auto_exposure=True, auto_white_balance=True, frame_rate=60.0),
-        CameraSettings(),
+        CameraConfig(auto_exposure=True, auto_white_balance=True, frame_rate=60.0),
+        CameraConfig(),
         lens.camera_info(frame_id="obsbot_optical"),
         CameraInfo.from_intrinsics(fx=1200.0, fy=1195.5, cx=955.25, cy=541.0, width=1920, height=1080,
                                    d=[-0.12, 0.03, 0.001, -0.0005, 0.002]),

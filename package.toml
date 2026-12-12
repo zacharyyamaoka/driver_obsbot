@@ -40,7 +40,7 @@ for = "the always-on network node (0.5.0 exactly)"
 name = "robot-msgs"
 url = "https://github.com/zacharyyamaoka/robot_msgs"
 kind = "ours"
-for = "DeviceAddress (discovery), CameraSettings and Image (the camera/rgb contract's messages)"
+for = "DeviceAddress (discovery), CameraConfig and Image (the camera/rgb contract's messages)"
 
 [[built_on]]
 name = "robot-models-lib"

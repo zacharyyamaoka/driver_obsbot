@@ -2,10 +2,10 @@
 
 Zach (2026-12-10): "the contract than is just like the data types that the driver needs to accept and produce".
 robot_models' ``CAMERA_RGB`` contract names them (this package does not redefine them): settings are robot_msgs
-``CameraSettings``, a read is a robot_msgs ``Image``. The vendor side is the V4L2 control values by name (raw device
+``CameraConfig``, a read is a robot_msgs ``Image``. The vendor side is the V4L2 control values by name (raw device
 units, ``conf_get`` / ``conf_set``) and the driver's :class:`~driver_obsbot.types.CameraFrame`.
 
-Unit rules (robot_msgs ``CameraSettings``' docstring and the V4L2 spec):
+Unit rules (robot_msgs ``CameraConfig``' docstring and the V4L2 spec):
 
 - ``exposure_time`` s <-> ``exposure_time_absolute`` in 100 us units;
 - ``auto_exposure`` True <-> menu 3 (aperture priority), False <-> 1 (manual): the two entries the Tiny 4K lists;
@@ -24,7 +24,7 @@ import time
 from collections.abc import Mapping
 from typing import Any
 
-from robot_msgs.sensor import CameraSettings, Image
+from robot_msgs.sensor import CameraConfig, Image
 from robot_msgs.std import Header
 
 from .types import CameraFrame, PtzState
@@ -36,7 +36,7 @@ AUTO_EXPOSURE_ON, AUTO_EXPOSURE_OFF = 3, 1  # the Tiny 4K's menu: 1 Manual Mode,
 
 
 def settings_from_controls(controls: Mapping[str, int], *, frame_rate: float | None = None,
-                           stamp: float = 0.0, frame_id: str = "") -> CameraSettings:
+                           stamp: float = 0.0, frame_id: str = "") -> CameraConfig:
     """The robot_msgs settings for these raw control values (``conf_get`` names and units)."""
 
     def flag(name: str, on: int = 1) -> bool | None:
@@ -46,7 +46,7 @@ def settings_from_controls(controls: Mapping[str, int], *, frame_rate: float | N
     white_balance = controls.get("white_balance_temperature_k")
     focus = controls.get("focus_absolute")
     meta = {f"v4l2.{name}": str(int(value)) for name, value in sorted(controls.items())}
-    return CameraSettings(
+    return CameraConfig(
         exposure_time=None if exposure is None else exposure * EXPOSURE_UNIT_S,
         white_balance=None if white_balance is None else float(white_balance),
         auto_exposure=flag("auto_exposure", AUTO_EXPOSURE_ON),
@@ -57,7 +57,7 @@ def settings_from_controls(controls: Mapping[str, int], *, frame_rate: float | N
     )
 
 
-def controls_from_settings(settings: CameraSettings) -> dict[str, int]:
+def controls_from_settings(settings: CameraConfig) -> dict[str, int]:
     """The raw control writes for every field ``settings`` sets (None = leave alone). Pass the result to
     ``apply_controls`` / ``ObsbotConfig.controls``: masters are written first there, values are the device's call.
 

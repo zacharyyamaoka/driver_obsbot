@@ -66,7 +66,7 @@ V4l2ControlError 22
 | [uvcvideo (Linux V4L2)](https://www.kernel.org/doc/html/latest/userspace-api/media/v4l/vidioc-queryctrl.html) | stock | the camera's control plane, through fcntl.ioctl |
 | [opencv-python](https://github.com/opencv/opencv-python) | stock | frames (V4L2 capture) and JPEG encoding |
 | [dora-rs](https://github.com/dora-rs/dora) | stock | the always-on network node (0.5.0 exactly) |
-| [robot-msgs](https://github.com/zacharyyamaoka/robot_msgs) | ours | DeviceAddress (discovery), CameraSettings and Image (the camera/rgb contract's messages) |
+| [robot-msgs](https://github.com/zacharyyamaoka/robot_msgs) | ours | DeviceAddress (discovery), CameraConfig and Image (the camera/rgb contract's messages) |
 | [robot-models-lib](https://github.com/zacharyyamaoka/robot_models) | ours | the firmware twin's physics (PinholeCameraModel, Scene, JointModel) behind its inner contracts |
 | [like_keras](https://github.com/zacharyyamaoka/like_keras) | ours | rung D3 (dev/docs only): the OBSBOT part as a like_keras component |
 | [v4l-utils (v4l2-ctl, qv4l2)](https://git.linuxtv.org/v4l-utils.git) | stock | the vendor-only checks (D0, D1) and the RobotDx console window |

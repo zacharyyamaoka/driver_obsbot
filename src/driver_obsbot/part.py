@@ -1,11 +1,11 @@
 """``ObsbotPart``: robot_models' camera outside (``CAMERA_RGB``: synchronous, robot_msgs out) over either backend.
 
-    from robot_msgs.sensor import CameraSettings
+    from robot_msgs.sensor import CameraConfig
     from driver_obsbot.part import ObsbotPart
 
     camera = ObsbotPart("obsbot")                                          # the firmware twin (backend="real": the camera)
     camera.read()                                                          # robot_msgs Image, bgr8
-    camera.configure(CameraSettings(auto_exposure=False, exposure_time=0.02))  # CameraSettings, as it reads back
+    camera.configure(CameraConfig(auto_exposure=False, exposure_time=0.02))  # CameraConfig, as it reads back
     camera.camera_info()                                                   # robot_msgs CameraInfo of the lens now
     camera.close()
 
@@ -49,7 +49,7 @@ from typing import Any
 
 from robot_drivers import camera as camera_contract
 from robot_models.interfaces.base import PartBase
-from robot_msgs.sensor import CameraInfo, CameraSettings, Image
+from robot_msgs.sensor import CameraInfo, CameraConfig, Image
 from robot_msgs.std import Header
 
 from . import msgs
@@ -69,7 +69,7 @@ SNAPSHOT_TIMEOUT_S = 10.0
 class ObsbotPart(PartBase):
     """The OBSBOT as a robot_models ``CAMERA_RGB`` part. ``backend``: ``"firmware_twin"`` (simulated) or ``"real"``."""
 
-    settings_type = CameraSettings
+    settings_type = CameraConfig
     kind = "rgb"
     UTILITIES = camera_contract.UTILITIES
 
@@ -174,7 +174,7 @@ class ObsbotPart(PartBase):
         return optics.camera_info(frame_id=f"{self.name}_optical")
 
     # ---- settings
-    def _settings(self) -> CameraSettings:
+    def _settings(self) -> CameraConfig:
         return msgs.settings_from_controls(self._controls(), frame_rate=self.config.rate_hz, frame_id=self.name)
 
     def _apply(self, changes: dict[str, Any]) -> None:
@@ -182,7 +182,7 @@ class ObsbotPart(PartBase):
             raise ValueError(f"{self.name!r} is read-only (the plug-in owner's camera): configure it through a writer")
         if "frame_rate" in changes:
             raise ValueError(f"{self.name!r}: frame_rate is the stream mode, chosen at open (ObsbotConfig.rate_hz)")
-        writes = msgs.controls_from_settings(CameraSettings(**changes))
+        writes = msgs.controls_from_settings(CameraConfig(**changes))
         before = self._controls()
         held = dict(before)
         # The camera's own rules, masters first (as apply_controls writes them): refuse what it would not hold as is.

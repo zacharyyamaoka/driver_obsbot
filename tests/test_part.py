@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import numpy
 import pytest
-from robot_msgs.sensor import CameraSettings
+from robot_msgs.sensor import CameraConfig
 
 from driver_obsbot import ObsbotConfig
 from driver_obsbot.firmware_twin import reset_twins
@@ -30,30 +30,30 @@ def part():
 def test_a_value_the_camera_would_clamp_is_refused_and_nothing_changes(part):
     before = part.settings()
     with pytest.raises(ValueError, match="would be held as 2500"):
-        part.configure(CameraSettings(auto_exposure=False, exposure_time=1.0))  # 10000 counts; the range is 1..2500
+        part.configure(CameraConfig(auto_exposure=False, exposure_time=1.0))  # 10000 counts; the range is 1..2500
     assert part.settings().auto_exposure == before.auto_exposure is True, "the master was not written either"
 
 
 def test_a_control_inactive_under_its_master_is_refused(part):
     with pytest.raises(ValueError, match="inactive while auto_exposure=3"):
-        part.configure(CameraSettings(exposure_time=0.02))
+        part.configure(CameraConfig(exposure_time=0.02))
 
 
 def test_the_same_configure_with_the_master_off_reads_back_as_set(part):
-    back = part.configure(CameraSettings(auto_exposure=False, exposure_time=0.02))
+    back = part.configure(CameraConfig(auto_exposure=False, exposure_time=0.02))
     assert back.auto_exposure is False and back.exposure_time == pytest.approx(0.02)
     assert part.camera.conf_get("exposure_time_absolute") == 200
 
 
 def test_frame_rate_is_the_stream_mode_and_is_refused(part):
     with pytest.raises(ValueError, match="frame_rate is the stream mode"):
-        part.configure(CameraSettings(frame_rate=15.0))
+        part.configure(CameraConfig(frame_rate=15.0))
 
 
 def test_reset_writes_back_the_opening_settings_and_leaves_the_gimbal(part):
     opened = part.settings()
     part.camera.move_to(pan_deg=10.0)
-    part.configure(CameraSettings(auto_exposure=False, exposure_time=0.02, auto_white_balance=False, white_balance=4300))
+    part.configure(CameraConfig(auto_exposure=False, exposure_time=0.02, auto_white_balance=False, white_balance=4300))
     assert part.run("reset").ok
     after = part.settings()
     assert (after.auto_exposure, after.auto_white_balance, after.exposure_time, after.white_balance) == (

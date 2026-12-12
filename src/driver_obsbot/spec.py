@@ -30,7 +30,7 @@ from robot_drivers.driver_spec import DriverSpec
 from robot_models.interfaces.joint_model import JOINT_MODEL
 from robot_models.joint_model import RigidJointModel
 from robot_models.sensors.camera_model import IdealScene
-from robot_msgs.sensor import CameraSettings
+from robot_msgs.sensor import CameraConfig
 
 from .config import ObsbotConfig
 from .firmware_twin import ControlValue, FirmwareState, SetControl, axis_part, optics_part, step, twin_device
@@ -116,7 +116,7 @@ SPEC = DriverSpec(
     mutate_twin=ignore_firmware_writes,
     # WHY this change: the suite's derived one (half the exposure time) is refused, rightly: exposure is inactive under
     # the camera's default aperture-priority auto exposure. Manual exposure at 20 ms (200 counts) is held as is.
-    change=CameraSettings(auto_exposure=False, exposure_time=0.02),
+    change=CameraConfig(auto_exposure=False, exposure_time=0.02),
     notes={"replay": "V4L2-level recordings (replay.Exchange) and the obsbot-net move log, docs/evidence/"},
     inner=twin_optics_part,
     inner_contract=CAMERA_MODEL,

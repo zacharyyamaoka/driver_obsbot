@@ -4,7 +4,7 @@
 
 like_keras wraps any robot_models part as a component of its contract's class (``robot_components.hardware.part_component``):
 its ports are the CAMERA_RGB outside's surfaces, ``read`` (robot_msgs Image), ``settings`` and ``configure``
-(CameraSettings), ``diagnostics`` and the utilities. The component holds no camera logic: every value on a port is the
+(CameraConfig), ``diagnostics`` and the utilities. The component holds no camera logic: every value on a port is the
 part's own answer. Here the part is :class:`driver_obsbot.part.ObsbotPart` over the firmware twin; ``backend="real"``
 runs the same lines on the camera.
 
@@ -17,7 +17,7 @@ set inside the Deployment, with their mean levels.
 import like_keras as lk
 import matplotlib.pyplot as plt
 from robot_components.hardware import part_component
-from robot_msgs.sensor import CameraSettings
+from robot_msgs.sensor import CameraConfig
 
 from driver_obsbot import ObsbotConfig
 from driver_obsbot.part import ObsbotPart
@@ -37,7 +37,7 @@ first_frame = out.read
 print("read:", out.read.encoding, f"{out.read.width}x{out.read.height}", "mean level", round(float(out.read.data.mean()), 1))
 print("settings: auto_exposure", out.settings.auto_exposure)
 
-out = component.update(configure=CameraSettings(auto_exposure=False, exposure_time=0.002))
+out = component.update(configure=CameraConfig(auto_exposure=False, exposure_time=0.002))
 print("configured: auto_exposure", out.settings.auto_exposure, "exposure_time", round(out.settings.exposure_time, 6))
 out = component.update()
 configured_frame = out.read
@@ -51,8 +51,8 @@ camera.close()
 class Tuner(lk.Component):
     """Once it has read the settings, asks for manual exposure at 20 ms, and keeps every settings value it reads back."""
 
-    settings = lk.In(CameraSettings, fresh=True)
-    configure = lk.Out(CameraSettings)
+    settings = lk.In(CameraConfig, fresh=True)
+    configure = lk.Out(CameraConfig)
 
     def activate(self):
         self.seen, self.sent = [], False
@@ -65,7 +65,7 @@ class Tuner(lk.Component):
         if self.sent or not self.seen:
             return None
         self.sent = True
-        return CameraSettings(auto_exposure=False, exposure_time=0.02)
+        return CameraConfig(auto_exposure=False, exposure_time=0.02)
 
 
 camera = ObsbotPart("obsbot", config=CONFIG)

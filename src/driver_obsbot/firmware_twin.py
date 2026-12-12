@@ -25,7 +25,7 @@ the driver doesn't care". So:
   ``InnerModel``): the loop's torque goes in as effort, one fixed tick of the axis's ``period_s`` at a time, and the
   gimbal's pose is read back as a robot_msgs ``JointState``;
 - the optics are a ``CAMERA_MODEL`` part (``camera_model_part``, holding the scene): the firmware commands its two
-  ports, the ``CameraSettings`` it picked and the lens ``Pose`` the gimbal holds (:class:`FrameCommand`; no
+  ports, the ``CameraConfig`` it picked and the lens ``Pose`` the gimbal holds (:class:`FrameCommand`; no
   ``CameraCommand`` bundle since robot_models 0.9.0), and reads an ``RgbdFrame`` (linear float colour), which it
   quantises into the BGR bytes the camera sends; the digital zoom reaches it as new optics (``configure(CameraInfo)``).
 
@@ -69,7 +69,7 @@ from robot_models.joint_model import JointModel, RigidJointModel
 from robot_models.sensors.camera_model import IdealScene, PinholeCameraModel, Scene
 from robot_msgs.control import JointCommand, JointPhysics
 from robot_msgs.geometry import Pose
-from robot_msgs.sensor import CameraSettings, JointState, RgbdFrame
+from robot_msgs.sensor import CameraConfig, JointState, RgbdFrame
 
 from .camera import DEFAULT_WARMUP_FRAMES, NEUTRAL_IMAGE_CONTROLS, ObsbotPtzCamera, check_control_names
 from .controls import BY_ID, MENU, TINY_4K, ControlSpec, kernel_write_value
@@ -315,18 +315,18 @@ AUTO_EXPOSURE_MANUAL = 1  # the Tiny 4K's menu: 1 Manual Mode, 3 Aperture Priori
 EXPOSURE_UNIT_S = 100e-6  # V4L2 exposure_time_absolute counts
 
 
-def sensor_settings(state: FirmwareState, camera_model: PinholeCameraModel) -> CameraSettings:
+def sensor_settings(state: FirmwareState, camera_model: PinholeCameraModel) -> CameraConfig:
     """The exposure the sensor integrates with under ``state``. Manual exposure: ``exposure_time_absolute`` (100 us
     counts). Aperture priority (the default): the auto-exposure stand-in settles where a radiance of 1 reads full scale
     (1 / the model's ``exposure_response``). WHY a stand-in: the Tiny 4K's AE loop is not measured. ``gain`` is 0 dB:
-    the device's 1..48 gain has no measured dB scale (msgs.py leaves CameraSettings.gain None for the same reason).
+    the device's 1..48 gain has no measured dB scale (msgs.py leaves CameraConfig.gain None for the same reason).
     Pure."""
 
     if state.values["auto_exposure"] == AUTO_EXPOSURE_MANUAL:
         exposure_s = state.values["exposure_time_absolute"] * EXPOSURE_UNIT_S
     else:
         exposure_s = 1.0 / camera_model.exposure_response
-    return CameraSettings(exposure_time=exposure_s, gain=0.0)
+    return CameraConfig(exposure_time=exposure_s, gain=0.0)
 
 
 def lens_pose(home: Pose | None, pan_rad: float, tilt_rad: float) -> Pose | None:
@@ -378,10 +378,10 @@ def optics_part(optics: PinholeCameraModel, scene: Scene) -> CameraModelBehindCo
 class FrameCommand(NamedTuple):
     """What the firmware tells the optics for one frame: robot_models' ``camera_model`` ports, in order, so
     ``part.command(*frame_command)`` sends them. WHY two ports and no robot_msgs ``CameraCommand`` (deprecated in
-    robot_msgs 0.34 / robot_models 0.9.0, PEP 0013): Zach, 2026-12-10, the camera model's command is ``CameraSettings``
+    robot_msgs 0.34 / robot_models 0.9.0, PEP 0013): Zach, 2026-12-10, the camera model's command is ``CameraConfig``
     and the pose is its own port."""
 
-    settings: CameraSettings
+    settings: CameraConfig
     pose: Pose | None  # None: the scene's own camera
 
 

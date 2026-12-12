@@ -9,7 +9,7 @@ down... most of the stuff should be in the documentation"); the docs home includ
 - The OBSBOT Tiny 4K (USB `3564:fef4`; the EMEET PIXY rides along through `models.py`): frames, pan/tilt/zoom in
   degrees, every V4L2 control by name (`conf_get` / `conf_set`), on the **real** camera (`ObsbotPtzCamera`) and its
   **firmware twin** (`FirmwareTwin`, earlier `ObsbotPtzCameraTwin`) with the same constructor, methods and errors.
-- The contract as data: robot_msgs `CameraSettings` / `Image` (robot_models' `camera/rgb`) <-> V4L2 controls /
+- The contract as data: robot_msgs `CameraConfig` / `Image` (robot_models' `camera/rgb`) <-> V4L2 controls /
   `CameraFrame` (`msgs.py`); the firmware twin's frozen state, commands and replies (`firmware_twin.py`).
 - robot_models' `CAMERA_RGB` outside over either backend (`part.ObsbotPart`) and this driver's `DriverSpec`
   (`spec.py`) for robot_models' shared driver rulers.

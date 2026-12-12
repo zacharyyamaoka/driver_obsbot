@@ -13,7 +13,7 @@ from collections.abc import Mapping
 
 import numpy as np
 import pytest
-from robot_msgs.sensor import CameraInfo, CameraSettings, Image
+from robot_msgs.sensor import CameraInfo, CameraConfig, Image
 from robot_msgs.std import Header
 
 from driver_obsbot.codec import from_vendor, samples, to_vendor
@@ -23,7 +23,7 @@ from driver_obsbot.types import CameraFrame
 
 
 # robot_drivers' CAMERA_RGB standard message set (robot_drivers standard_messages), spelled out here
-CAMERA_RGB_MESSAGES = (Image, CameraSettings, CameraInfo)
+CAMERA_RGB_MESSAGES = (Image, CameraConfig, CameraInfo)
 
 
 def same_message(a, b) -> bool:
@@ -91,7 +91,7 @@ def test_encodings_other_than_the_decoded_bgr8_are_refused(encoding, shape, dtyp
         to_vendor(Image(data=np.zeros(shape, dtype=dtype), encoding=encoding))
 
 
-# --- CameraSettings -----------------------------------------------------------------------------------------------
+# --- CameraConfig -----------------------------------------------------------------------------------------------
 
 EXPOSURES_S = (0.0001, 0.0005, 0.008, 0.0333, 0.25)  # 1, 5, 80, 333, 2500 counts: both ends of 1..2500
 WHITE_BALANCES_K = (2800.0, 4321.0, 6500.0)
@@ -102,7 +102,7 @@ RATES_HZ = (None, 1.0, 30.0, 60.0)
 @pytest.mark.parametrize("exposure,white_balance,focus,rate",
                          list(itertools.product(EXPOSURES_S, WHITE_BALANCES_K, FOCUSES, RATES_HZ)))
 def test_manual_settings_round_trip(exposure, white_balance, focus, rate):
-    settings = CameraSettings(auto_exposure=False, exposure_time=exposure, auto_white_balance=False,
+    settings = CameraConfig(auto_exposure=False, exposure_time=exposure, auto_white_balance=False,
                               white_balance=white_balance, focus=focus, frame_rate=rate,
                               header=Header(meta={"v4l2.focus_automatic_continuous": "0"}))
     assert same_message(round_trip(settings), settings)
@@ -111,12 +111,12 @@ def test_manual_settings_round_trip(exposure, white_balance, focus, rate):
 @pytest.mark.parametrize("auto_exposure,auto_white_balance",
                          list(itertools.product((None, True, False), (None, True, False))))
 def test_partial_and_automatic_settings_round_trip(auto_exposure, auto_white_balance):
-    settings = CameraSettings(auto_exposure=auto_exposure, auto_white_balance=auto_white_balance)
+    settings = CameraConfig(auto_exposure=auto_exposure, auto_white_balance=auto_white_balance)
     assert same_message(round_trip(settings), settings)
 
 
 def test_units_at_the_vendor_edge_are_v4l2s():
-    vendor = to_vendor(CameraSettings(auto_exposure=False, exposure_time=0.008, white_balance=4500.0, focus=30.0,
+    vendor = to_vendor(CameraConfig(auto_exposure=False, exposure_time=0.008, white_balance=4500.0, focus=30.0,
                                       frame_rate=30.0))
     assert vendor["controls"]["exposure_time_absolute"] == 80  # 8 ms in 100-us counts
     assert vendor["controls"]["auto_exposure"] == 1  # the Tiny 4K's menu: 1 Manual Mode
@@ -124,7 +124,7 @@ def test_units_at_the_vendor_edge_are_v4l2s():
     assert vendor["controls"]["focus_absolute"] == 30
     assert vendor["timeperframe"] == (1, 30)  # V4L2's frame interval, s per frame
     assert from_vendor({"controls": {"exposure_time_absolute": 2500}, "timeperframe": None},
-                       CameraSettings).exposure_time == pytest.approx(0.25, rel=1e-12)
+                       CameraConfig).exposure_time == pytest.approx(0.25, rel=1e-12)
 
 
 EXPOSURE = BY_NAME["exposure_time_absolute"]
@@ -133,10 +133,10 @@ FOCUS = BY_NAME["focus_absolute"]
 
 
 @pytest.mark.parametrize("settings", [
-    CameraSettings(exposure_time=(EXPOSURE.maximum + 1) * 100e-6),          # 2501 counts > 2500
-    CameraSettings(white_balance=float(WHITE_BALANCE.minimum - 1)),          # 2799 K < 2800
-    CameraSettings(white_balance=float(WHITE_BALANCE.maximum + 100)),        # 6600 K > 6500
-    CameraSettings(focus=float(FOCUS.maximum + 1)),                          # 101 > 100
+    CameraConfig(exposure_time=(EXPOSURE.maximum + 1) * 100e-6),          # 2501 counts > 2500
+    CameraConfig(white_balance=float(WHITE_BALANCE.minimum - 1)),          # 2799 K < 2800
+    CameraConfig(white_balance=float(WHITE_BALANCE.maximum + 100)),        # 6600 K > 6500
+    CameraConfig(focus=float(FOCUS.maximum + 1)),                          # 101 > 100
 ], ids=["exposure-over-2500", "wb-under-2800", "wb-over-6500", "focus-over-100"])
 def test_values_outside_the_control_table_are_refused(settings):
     with pytest.raises(ValueError, match="outside the control's range"):
@@ -144,12 +144,12 @@ def test_values_outside_the_control_table_are_refused(settings):
 
 
 @pytest.mark.parametrize("settings,match", [
-    (CameraSettings(exposure_time=0.00805), "whole number"),  # 80.5 counts
-    (CameraSettings(white_balance=4500.4), "whole number"),
-    (CameraSettings(focus=12.5), "whole number"),
-    (CameraSettings(frame_rate=7.5), "whole number"),          # OpenCV writes timeperframe 1/(u32)fps
-    (CameraSettings(gain=6.0), "gain"),
-    (CameraSettings(gamma=2.2), "gamma"),
+    (CameraConfig(exposure_time=0.00805), "whole number"),  # 80.5 counts
+    (CameraConfig(white_balance=4500.4), "whole number"),
+    (CameraConfig(focus=12.5), "whole number"),
+    (CameraConfig(frame_rate=7.5), "whole number"),          # OpenCV writes timeperframe 1/(u32)fps
+    (CameraConfig(gain=6.0), "gain"),
+    (CameraConfig(gamma=2.2), "gamma"),
 ])
 def test_what_the_camera_would_round_or_cannot_hold_is_refused(settings, match):
     with pytest.raises(ValueError, match=match):
@@ -165,7 +165,7 @@ def test_what_the_camera_would_round_or_cannot_hold_is_refused(settings, match):
 ])
 def test_vendor_values_off_the_table_are_refused_on_the_way_back(controls, match):
     with pytest.raises(ValueError, match=match):
-        from_vendor({"controls": controls, "timeperframe": None}, CameraSettings)
+        from_vendor({"controls": controls, "timeperframe": None}, CameraConfig)
 
 
 # --- CameraInfo ---------------------------------------------------------------------------------------------------

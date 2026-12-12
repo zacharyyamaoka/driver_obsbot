@@ -13,7 +13,7 @@ requires-python = ">=3.12"
 # Lift the pin when it ships a fix, or when the docs move to Zensical.
 # WHY one runtime dependency, robot_msgs: the control plane (pan/tilt/zoom, every V4L2 control) is the kernel's
 # uvcvideo driver through fcntl.ioctl, standard library only (the "vendor SDK" of this camera is the kernel
-# itself); robot_msgs is the shared contract every package speaks (DeviceAddress for discovery, CameraSettings and
+# itself); robot_msgs is the shared contract every package speaks (DeviceAddress for discovery, CameraConfig and
 # Image for the camera/rgb contract: devices.py, msgs.py). `import driver_obsbot` and driver_obsbot.net still
 # import without it (lazy), so the Windows camera box's CLI needs neither it nor numpy.
 # WHY robot-models-lib at runtime too (2026-12-10, robot_models PEP 0008, "a twin copies software, a model approximates
@@ -23,7 +23,7 @@ requires-python = ">=3.12"
 # WHY robot-drivers at runtime too (2026-12-11): robot_models PEP 0014 moved the part outsides (CAMERA_RGB, the camera
 # contract, DriverSpec, the driver rulers) to robot_drivers; robot_models keeps the inner physics. As in driver_moteus.
 # robot-msgs >= 0.36.0: robot_drivers imports SwitchCommand (0.35.0); the launched owner crashed on 0.34 (2026-12-11).
-dependencies = ["robot-msgs>=0.36.0", "robot-models-lib>=0.12.0", "robot-drivers>=0.1.0"]
+dependencies = ["robot-msgs>=0.37.0", "robot-models-lib>=0.12.0", "robot-drivers>=0.1.0"]
 
 [project.optional-dependencies]
 # Frames (the capture plane) and the twin's synthetic frames. Versions: what bam_ws's lock ran on 2026-12-10;
@@ -84,7 +84,7 @@ docs = [
 # git checkout and which conflicts with the git pin below. One robot_msgs for the whole graph, the same rev as below.
 # WHY the like-keras, robot-diagnostics and robot-state-machine overrides too: robot_components' own sources are local
 # paths (/home/bam/...) that CI does not have; one git rev each for the whole graph, like-keras the same rev as below.
-override-dependencies = ["robot-msgs @ git+https://github.com/zacharyyamaoka/robot_msgs@16db5a1",
+override-dependencies = ["robot-msgs @ git+https://github.com/zacharyyamaoka/robot_msgs@016b315",
                          "like-keras @ git+https://github.com/zacharyyamaoka/like_keras@430d3ba",
                          "robot-diagnostics @ git+https://github.com/zacharyyamaoka/robot_diagnostics@8aa97cb",
                          "robot-state-machine @ git+https://github.com/zacharyyamaoka/robot_state_machine@499fcad",
@@ -93,7 +93,7 @@ override-dependencies = ["robot-msgs @ git+https://github.com/zacharyyamaoka/rob
                          "robot-components @ git+https://github.com/zacharyyamaoka/robot_components@c5cfeb3"]
 
 [tool.uv.sources]
-robot-msgs = { git = "https://github.com/zacharyyamaoka/robot_msgs", rev = "16db5a1" }  # WHY git, not the local path: CI (docs workflow) has no /home/bam; bump rev with robot_msgs
+robot-msgs = { git = "https://github.com/zacharyyamaoka/robot_msgs", rev = "016b315" }  # WHY git, not the local path: CI (docs workflow) has no /home/bam; bump rev with robot_msgs
 robot-models-lib = { git = "https://github.com/zacharyyamaoka/robot_models", rev = "d416fe5" }  # WHY git: as above
 like-keras = { git = "https://github.com/zacharyyamaoka/like_keras", rev = "430d3ba" }  # WHY git: as above (dev only)
 robot-drivers = { git = "https://github.com/zacharyyamaoka/robot_drivers", rev = "a0f43a9" }  # WHY git: as above (the camera contract, DriverSpec, rulers since robot_models PEP 0014)

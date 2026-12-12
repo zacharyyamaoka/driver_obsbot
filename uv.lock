@@ -8,7 +8,7 @@ overrides = [
     { name = "robot-components", git = "https://github.com/zacharyyamaoka/robot_components?rev=c5cfeb3" },
     { name = "robot-diagnostics", git = "https://github.com/zacharyyamaoka/robot_diagnostics?rev=8aa97cb" },
     { name = "robot-models-lib", git = "https://github.com/zacharyyamaoka/robot_models?rev=d416fe5" },
-    { name = "robot-msgs", git = "https://github.com/zacharyyamaoka/robot_msgs?rev=16db5a1" },
+    { name = "robot-msgs", git = "https://github.com/zacharyyamaoka/robot_msgs?rev=016b315" },
     { name = "robot-state-machine", git = "https://github.com/zacharyyamaoka/robot_state_machine?rev=499fcad" },
 ]
 
@@ -374,7 +374,7 @@ requires-dist = [
     { name = "pyarrow", marker = "extra == 'dora'", specifier = ">=19,<23" },
     { name = "robot-drivers", git = "https://github.com/zacharyyamaoka/robot_drivers?rev=a0f43a9" },
     { name = "robot-models-lib", git = "https://github.com/zacharyyamaoka/robot_models?rev=d416fe5" },
-    { name = "robot-msgs", git = "https://github.com/zacharyyamaoka/robot_msgs?rev=16db5a1" },
+    { name = "robot-msgs", git = "https://github.com/zacharyyamaoka/robot_msgs?rev=016b315" },
 ]
 provides-extras = ["hardware", "dora"]
 
@@ -1442,8 +1442,8 @@ dependencies = [
 
 [[package]]
 name = "robot-msgs"
-version = "0.36.0"
-source = { git = "https://github.com/zacharyyamaoka/robot_msgs?rev=16db5a1#16db5a1c817b10f2a5129d770f966b1af6457bb2" }
+version = "0.37.0"
+source = { git = "https://github.com/zacharyyamaoka/robot_msgs?rev=016b315#016b315ca3bd90f12db072fd57e7be6f487ca936" }
 dependencies = [
     { name = "dataclass-values" },
     { name = "numpy" },

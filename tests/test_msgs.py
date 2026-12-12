@@ -1,6 +1,6 @@
 """D1's type half: robot_msgs <-> the OBSBOT's vendor types (V4L2 controls, the driver's CameraFrame) and back.
 
-The camera/rgb contract (robot_models ``CAMERA_RGB``) says: settings are robot_msgs ``CameraSettings``, a read is a
+The camera/rgb contract (robot_models ``CAMERA_RGB``) says: settings are robot_msgs ``CameraConfig``, a read is a
 robot_msgs ``Image``. The unit rules come from robot_msgs' own docstring (exposure_time in s; V4L2
 exposure_time_absolute is 100 us) and the V4L2 auto_exposure menu (1 manual, 3 aperture priority).
 """
@@ -11,7 +11,7 @@ import pytest
 
 numpy = pytest.importorskip("numpy")
 
-from robot_msgs.sensor import CameraSettings, Image  # noqa: E402
+from robot_msgs.sensor import CameraConfig, Image  # noqa: E402
 
 from driver_obsbot.firmware_twin import power_up  # noqa: E402
 from driver_obsbot.msgs import (  # noqa: E402
@@ -27,7 +27,7 @@ from driver_obsbot.types import CameraFrame, PtzState  # noqa: E402
 def test_the_contract_is_robot_models_camera_rgb():
     interfaces = pytest.importorskip("robot_models.interfaces")
     contract = interfaces.CONTRACTS[CONTRACT_KEY]
-    assert contract.settings_type is CameraSettings and contract.read_type is Image
+    assert contract.settings_type is CameraConfig and contract.read_type is Image
 
 
 def test_settings_from_the_power_up_firmware():
@@ -47,8 +47,8 @@ def test_controls_round_trip_through_camera_settings():
 
 
 def test_unset_settings_write_nothing():
-    assert controls_from_settings(CameraSettings()) == {}
-    assert controls_from_settings(CameraSettings(auto_exposure=True)) == {"auto_exposure": 3}
+    assert controls_from_settings(CameraConfig()) == {}
+    assert controls_from_settings(CameraConfig(auto_exposure=True)) == {"auto_exposure": 3}
 
 
 def test_a_frame_becomes_a_bgr8_image_and_comes_back():

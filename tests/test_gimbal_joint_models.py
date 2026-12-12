@@ -4,7 +4,7 @@ Zach (2026-12-10) picked the inner contract: "a plain function or callable, some
 out". The OBSBOT's gimbal is no special ``GimbalJoints`` type any more: pan and tilt are each a joint model plugged by
 axis (a robot_models ``JointModel``, a ``JOINT_MODEL`` part, or a stepped callable with robot_models'
 ``joint_model`` signature), :func:`~driver_obsbot.firmware_twin.lens_pose` turns the two joint angles into the optical
-frame, and the optics get the firmware's ``CameraSettings`` and that pose as two ports (no ``CameraCommand``).
+frame, and the optics get the firmware's ``CameraConfig`` and that pose as two ports (no ``CameraCommand``).
 
 Expected values come from the joint physics, a rotation worked by hand and robot_models' own renderer, never from the
 twin's own output.
@@ -22,7 +22,7 @@ from robot_models.interfaces.signatures import FreeRunning, SteppedRigidJoint, c
 from robot_models.joint_model import RigidJointModel
 from robot_msgs.control import JointCommand, JointPhysics
 from robot_msgs.geometry import Pose
-from robot_msgs.sensor import CameraSettings, JointState
+from robot_msgs.sensor import CameraConfig, JointState
 
 from driver_obsbot import ObsbotConfig, make_camera
 from driver_obsbot.firmware_twin import (
@@ -256,7 +256,7 @@ def test_the_optics_get_settings_and_pose_as_two_ports_without_camera_command():
                             twin_device("twin:ports").scene, GimbalPose(10.0, 0.0, 0.0))
     assert isinstance(command, FrameCommand) and len(command) == 2
     settings, pose = command
-    assert isinstance(settings, CameraSettings) and isinstance(pose, Pose)
+    assert isinstance(settings, CameraConfig) and isinstance(pose, Pose)
     with warnings.catch_warnings():
         warnings.simplefilter("error", DeprecationWarning)  # a CameraCommand anywhere on the path would raise
         camera = _twin("twin:ports")
@@ -265,4 +265,4 @@ def test_the_optics_get_settings_and_pose_as_two_ports_without_camera_command():
         finally:
             camera.close()
     last = twin_device("twin:ports").last_camera_command
-    assert isinstance(last.settings, CameraSettings) and (last.pose is None or isinstance(last.pose, Pose))
+    assert isinstance(last.settings, CameraConfig) and (last.pose is None or isinstance(last.pose, Pose))

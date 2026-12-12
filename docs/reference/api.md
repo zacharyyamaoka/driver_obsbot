@@ -19,8 +19,8 @@ Zach (2026-12-10): "each thing will have a state, and configuration, and logs an
 
 - `ObsbotConfig` (frozen) -> `make_camera(config, backend="real" | "firmware_twin")`.
 - `conf_get` / `conf_set` / `conf_table` / `conf_describe` / `conf_menu` by V4L2 name, raw units;
-  `msgs.settings_from_controls` / `controls_from_settings` <-> robot_msgs `CameraSettings`.
-- `ObsbotPart.configure(CameraSettings)`: refuses (ValueError, nothing written) what the camera would clamp, round or
+  `msgs.settings_from_controls` / `controls_from_settings` <-> robot_msgs `CameraConfig`.
+- `ObsbotPart.configure(CameraConfig)`: refuses (ValueError, nothing written) what the camera would clamp, round or
   refuse as inactive, so what reads back is what was asked.
 - The twin's physics plugs: `FirmwareTwin(model=..., scene=...)`, `firmware_twin.set_model` / `set_scene` /
   `set_gimbal_joints(pan=..., tilt=...)` (each a joint model; `GimbalJoints` is deprecated).
