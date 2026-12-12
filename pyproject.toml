@@ -60,15 +60,13 @@ obsbot = "driver_obsbot"
 # WHY no mujoco pin (2026-12-10): robot_models 0.7.0 fixed the hinge check that broke on mujoco >= 3.17 and tests
 # 3.11 and the newest release, so robot_models' [mujoco] extra picks the version.
 # matplotlib: test_d3_like_keras runs the D3 gallery example, which draws its result.
-# WHY two groups: robot-components is private, so CI without the DEPS_READ_TOKEN secret installs dev-public alone
-# (docs.yml); dev is dev-public plus robot-components, what `uv run --group dev` and every local run use.
+# WHY two groups: dev-public is the core test deps; dev adds robot-components (public since 2026-12-12) for the D3 example.
 dev-public = ["pytest>=8", "numpy>=2.2", "opencv-python>=5.0,<6", "robot-models-lib[mujoco]>=0.12.0",
               "like-keras>=0.1.0", "matplotlib>=3.9"]
 # The marker: robot_components needs Python 3.12; this package supports 3.11, where test_d3_like_keras skips.
 dev = [{include-group = "dev-public"}, "robot-components; python_version >= '3.12'"]
 # WHY pinned majors: every package's site must look the same; bump them here in the template, then `copier update`.
-# The D3 gallery example's like_keras + robot_components come from dev (a default group); docs.yml leaves the example
-# out when CI cannot fetch the private robot_components.
+# The D3 gallery example's like_keras + robot_components come from dev (a default group).
 docs = [
     "mkdocs>=1.6,<2",          # 2.0 drops plugins; stay on 1.x until Zensical
     "mkdocs-material>=9.7,<10",
@@ -98,7 +96,7 @@ robot-msgs = { git = "https://github.com/zacharyyamaoka/robot_msgs", rev = "8e31
 robot-models-lib = { git = "https://github.com/zacharyyamaoka/robot_models", rev = "e1a0cae" }  # WHY git: as above
 like-keras = { git = "https://github.com/zacharyyamaoka/like_keras", rev = "ab83f20" }  # WHY git: as above (dev only)
 robot-drivers = { git = "https://github.com/zacharyyamaoka/robot_drivers", rev = "ea0aa3d" }  # WHY git: as above (the camera contract, DriverSpec, rulers since robot_models PEP 0014)
-robot-components = { git = "https://github.com/zacharyyamaoka/robot_components", rev = "4e80ffc" }  # dev only (D3); private: CI needs a read token to fetch it
+robot-components = { git = "https://github.com/zacharyyamaoka/robot_components", rev = "4e80ffc" }  # dev only (D3)
 
 [build-system]
 requires = ["hatchling"]
