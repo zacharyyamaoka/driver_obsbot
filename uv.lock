@@ -7,6 +7,7 @@ overrides = [
     { name = "like-keras", git = "https://github.com/zacharyyamaoka/like_keras?rev=ab83f20" },
     { name = "robot-components", git = "https://github.com/zacharyyamaoka/robot_components?rev=4e80ffc" },
     { name = "robot-diagnostics", git = "https://github.com/zacharyyamaoka/robot_diagnostics?rev=a8d2149" },
+    { name = "robot-metrics", git = "https://github.com/zacharyyamaoka/robot_metrics?rev=9375e28" },
     { name = "robot-models-lib", git = "https://github.com/zacharyyamaoka/robot_models?rev=e1a0cae" },
     { name = "robot-msgs", git = "https://github.com/zacharyyamaoka/robot_msgs?rev=8e31588" },
     { name = "robot-state-machine", git = "https://github.com/zacharyyamaoka/robot_state_machine?rev=e89db40" },
@@ -1434,8 +1435,8 @@ dependencies = [
 
 [[package]]
 name = "robot-metrics"
-version = "0.2.0"
-source = { git = "https://github.com/zacharyyamaoka/robot_diagnostics?subdirectory=..%2F..%2F..%2F..%2F..%2F..%2Fbam_ws%2Fsrc%2Fcore%2Frobot_metrics&rev=a8d2149#a8d21499a274baba9987ad11f828507f7b1732c0" }
+version = "0.4.0"
+source = { git = "https://github.com/zacharyyamaoka/robot_metrics?rev=9375e28#9375e288f01039fe6322c3c6eb132bdf6e702f52" }
 dependencies = [
     { name = "numpy" },
     { name = "robot-msgs" },

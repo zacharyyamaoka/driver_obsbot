@@ -89,7 +89,10 @@ override-dependencies = ["robot-msgs @ git+https://github.com/zacharyyamaoka/rob
                          "robot-state-machine @ git+https://github.com/zacharyyamaoka/robot_state_machine@e89db40",
                          # WHY these two too (2026-12-11): robot_drivers' own sources are local paths; one rev each.
                          "robot-models-lib @ git+https://github.com/zacharyyamaoka/robot_models@e1a0cae",
-                         "robot-components @ git+https://github.com/zacharyyamaoka/robot_components@4e80ffc"]
+                         "robot-components @ git+https://github.com/zacharyyamaoka/robot_components@4e80ffc",
+                         # WHY (2026-12-12): robot_diagnostics a8d2149 depends on robot-metrics through a local path
+                         # source, which uv follows inside the git checkout (docs CI: "has no subdirectory"); one rev.
+                         "robot-metrics @ git+https://github.com/zacharyyamaoka/robot_metrics@9375e28"]
 
 [tool.uv.sources]
 robot-msgs = { git = "https://github.com/zacharyyamaoka/robot_msgs", rev = "8e31588" }  # WHY git, not the local path: CI (docs workflow) has no /home/bam; bump rev with robot_msgs
