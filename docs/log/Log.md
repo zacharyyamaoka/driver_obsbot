@@ -43,7 +43,7 @@ A write round-trip confirmed the codes do real work: `pan_absolute` âˆ’122400 â†
 
 ### Ranges read from the device
 
-```
+```text
 brightness     value=100  min=0       max=100     step=1     default=50
 contrast       value=100  min=0       max=100     step=1     default=50
 saturation     value=100  min=0       max=100     step=1     default=50

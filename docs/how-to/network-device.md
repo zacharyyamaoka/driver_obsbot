@@ -2,6 +2,12 @@
 
 Moved here from the README (Zach, 2026-12-11: "really slim it down... most of the stuff should be in the documentation").
 
+```mermaid
+flowchart LR
+  cam[camera, real or twin] --> service[CameraService] --> node[dora node] --> gw[obsbot_gateway] --> cli([obsbot-net status, conf])
+```
+
+
 `dora_node.py` is the thin node around `CameraService` (no dora in it); `driver_obsbot.net` is the stdlib-only
 protocol (`obsbot-net/1`, extended additively with `conf_list` / `conf_get` / `conf_set`), gateway and CLI;
 `dora/` holds the dataflows, the exec wrappers, the supervisor and its unit, `robotdx/` the RobotDx check and the

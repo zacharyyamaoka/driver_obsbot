@@ -1,5 +1,5 @@
 # Changes here will be overwritten by Copier; NEVER EDIT MANUALLY
-_commit: 2fb92ea
+_commit: 59e648f
 _src_path: /home/bam/package_template
 author: Zach Yamaoka
 kind: library
@@ -10,6 +10,7 @@ name: driver-obsbot
 one_line: 'OBSBOT PTZ webcam driver: V4L2 controls and frames in, the same API on
     the real camera and its twin'
 owner: zacharyyamaoka
+repo: driver_obsbot
 summary: The OBSBOT Tiny 4K's real driver and its twin behind one API, with a generic
     conf_get/conf_set over the V4L2 controls that the twin accepts, rejects, clamps
     and quantises as the UVC device does, and the dora-rs wrapper (service, protocol

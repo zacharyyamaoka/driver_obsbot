@@ -2,6 +2,12 @@
 
 Where this driver stands, rung by rung. Moved here from the README (Zach, 2026-12-11: "really slim it down... most of the stuff should be in the documentation"). The docs home includes the marked section.
 
+```mermaid
+flowchart LR
+  D0[D0 vendor only] --> D1[D1 our driver] --> D2[D2 firmware twin] --> D2i[D2i inner seams] --> D3[D3 like_keras component] --> D4[D4 RobotDx]
+```
+
+
 Each rung's oracle is never this package's own code. Zach (2026-12-10): "Vendors Driver - Passes vendor only checks";
 "So we build this first as robotdx builds ontop of that".
 

@@ -3,6 +3,13 @@
 What goes in, what comes out, and what it refuses. Anything a caller may rely on is written here; anything not
 written here may change.
 
+```mermaid
+flowchart LR
+  given([ObsbotConfig, aim in degrees, controls by name, CameraCommand JSON]) --> pkg[driver_obsbot camera, real or twin]
+  pkg --> out([CameraFrame, CameraObservation, PtzState, PtzLimits, conf values])
+  pkg -.-> refused{{KeyError on an unknown control, rejected or clamped writes}}
+```
+
 ## In
 
 - `ObsbotConfig` (device path, stream mode, image controls, raw V4L2 `controls`, mount) and a backend, `"real"` or
