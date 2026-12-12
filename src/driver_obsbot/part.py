@@ -38,6 +38,14 @@ the snapshot (a background thread) and answers at once, so the deployment's tick
 failure (a stream another process holds is a refusal, never a fight) is the next identify's answer. WHY (2026-12-11, RobotDx's frame
 store asks a camera/rgb owner's part for a snapshot while a page is open; driver_realsense idle.py d01883f does the
 same): read-only and idle unless a viewer asks. Decision: docs/peps/0005.
+
+**A viewer keeps the stream warm by asking again** (the viewer window, 2026-12-11): the snapshot's stream stays open for
+``VIEW_WINDOW_S`` after the last identify, and every frame it reads replaces the one reads carry (``meta["snapshot_seq"]``).
+A page that asks once a second sees the camera at its own rate; ``VIEW_WINDOW_S`` after the last ask it closes and the part
+is idle again. No warm-up frames are skipped: exposure settles on screen. WHY (Zach, 2026-12-11: "it takes a really long
+time for the stream to basically show up ... I'm expecting the performance here to basically be like looking inside of a
+Foxglove viewer"): one open + five warm-up frames + close per picture gave one picture every 2 s (io-monitor
+reports/stream-latency-2026-12-11.html).
 """
 
 from __future__ import annotations
@@ -64,6 +72,7 @@ MANUAL: dict[str, int] = {spec.master: spec.master_manual for spec in TINY_4K if
 #: identify's frames before the kept one (auto exposure and white balance settle) and its whole budget (open, settle, close).
 SNAPSHOT_WARMUP_FRAMES = 5
 SNAPSHOT_TIMEOUT_S = 10.0
+VIEW_WINDOW_S = 3.0  # a viewer's identify keeps the stream this long after its last ask (module docstring)
 
 
 class ObsbotPart(PartBase):
@@ -88,6 +97,9 @@ class ObsbotPart(PartBase):
         self._snapshot_job: threading.Thread | None = None  # the snapshot being taken, off the deployment's tick
         self._snapshot_started = 0.0
         self._snapshot_error: str | None = None  # why the last snapshot failed; the next identify's answer
+        self._view_until = 0.0  # monotonic: the viewer window's end
+        self._view_frames = 0  # frames the current viewer stream has read
+        self._view_seq = 0  # every frame any viewer stream read (meta["snapshot_seq"])
         if self.read_only:
             self._stored: dict[str, int] | None = None  # WHY: nothing is ever written back; and nothing opens until used
         else:
@@ -146,6 +158,7 @@ class ObsbotPart(PartBase):
             if self._snapshot is None:
                 return idle
             meta = {**idle.header.meta, "snapshot_stamp": repr(float(self._snapshot.header.stamp)),
+                    "snapshot_seq": str(self._view_seq),
                     **{f"snapshot_{key}": value for key, value in self._snapshot.header.meta.items()}}
             return Image(data=self._snapshot.data, encoding="bgr8",
                          header=Header(stamp=idle.header.stamp, frame_id=idle.header.frame_id, meta=meta))
@@ -236,27 +249,33 @@ class ObsbotPart(PartBase):
         return {"kind": self.kind, "stamp": float(frame.header.stamp), "width": int(frame.width),
                 "height": int(frame.height), "mean_level": round(float(frame.data.mean()), 2)}
 
+    @property
+    def viewing(self) -> bool:
+        job = self._snapshot_job
+        return job is not None and job.is_alive()
+
     def _start_snapshot(self) -> dict[str, Any]:
-        """identify on the read-only part: START one snapshot and answer at once; a later read carries the frame.
+        """identify on the read-only part: START the viewer stream (or keep it open) and answer at once; reads carry
+        its newest frame.
 
         WHY not wait (2026-12-11, the watcher, live): a 1080p snapshot taken inside identify held the component's tick
-        ("31 ticks skipped" on the PIXY's row). One snapshot at a time: an ask while one is being taken joins it. A
-        failed snapshot is the next identify's answer (raised, so the utility result says why)."""
+        ("31 ticks skipped" on the PIXY's row). One stream at a time: an ask while it runs extends its window. A failed
+        stream is the next identify's answer (raised, so the utility result says why)."""
 
         if self._snapshot_error is not None:
             why, self._snapshot_error = self._snapshot_error, None
             raise RuntimeError(why)
-        job = self._snapshot_job
-        if job is not None and job.is_alive():
-            if time.monotonic() - self._snapshot_started > SNAPSHOT_TIMEOUT_S:
+        self._view_until = time.monotonic() + VIEW_WINDOW_S
+        if self.viewing:
+            if not self._view_frames and time.monotonic() - self._snapshot_started > SNAPSHOT_TIMEOUT_S:
                 raise RuntimeError(f"{self.name!r}: the snapshot has not answered for {SNAPSHOT_TIMEOUT_S:g} s")
         else:
-            self._snapshot_started = time.monotonic()
+            self._snapshot_started, self._view_frames = time.monotonic(), 0
             self._snapshot_job = threading.Thread(target=self._snapshot_in_background, name=f"{self.name} snapshot",
                                                   daemon=True)  # WHY daemon: a wedged uvcvideo call must not hold exit
             self._snapshot_job.start()
         last = self._snapshot
-        values: dict[str, Any] = {"kind": self.kind, "pending": True}
+        values: dict[str, Any] = {"kind": self.kind, "pending": not self._view_frames, "viewer_window_s": VIEW_WINDOW_S}
         if last is not None:
             values |= {"stamp": float(last.header.stamp), "width": int(last.data.shape[1]),
                        "height": int(last.data.shape[0])}
@@ -264,26 +283,59 @@ class ObsbotPart(PartBase):
 
     def _snapshot_in_background(self) -> None:
         try:
-            self._snapshot = self._take_snapshot()
+            camera = self._open_view()
+            try:
+                while True:
+                    self._snapshot = self._view_frame(camera)
+                    self._view_frames += 1
+                    self._view_seq += 1
+                    if time.monotonic() > self._view_until or self._closed:
+                        break
+            finally:
+                camera.close()
         except Exception as error:  # noqa: BLE001  WHY: reported by the next identify, never lost in a thread
             self._snapshot_error = f"{type(error).__name__}: {error}"
 
-    def _take_snapshot(self) -> Image:
-        """One frame from a separate, short-lived stream: no control written (the gimbal stays where it is), closed after."""
+    def _open_view(self) -> Any:
+        """A separate camera with its stream open: no control written (the gimbal stays where it is). Refuses
+        (RuntimeError) when another process holds the stream: a refusal, never a fight."""
 
-        config = dataclasses.replace(self.config, controls={}, image_controls=None, warmup_frames=SNAPSHOT_WARMUP_FRAMES)
+        config = dataclasses.replace(self.config, controls={}, image_controls=None, warmup_frames=0)
         device_path = self.camera.device_path or self.config.device_path  # the node this part's control plane resolved
         camera = make_camera(dataclasses.replace(config, device_path=device_path), backend=self.backend, **self._twin_plugs)
         try:
-            camera.open()  # refuses (RuntimeError) when another process holds the stream: a refusal, never a fight
-            image = msgs.image_from_frame(camera.read(with_pose=True), frame_id=f"{self.name}_optical")
+            camera.open()
+        except BaseException:
+            camera.close()
+            raise
+        return camera
+
+    def _view_frame(self, camera: Any) -> Image:
+        """One frame of the viewer stream, stamped when it was read (epoch: the monotonic sample time moved over)."""
+
+        frame = camera.read()
+        image = msgs.image_from_frame(frame, frame_id=f"{self.name}_optical")
+        taken = time.time() - (time.monotonic() - float(frame.sample_time_s))
+        meta = {**image.header.meta, "taken_epoch": repr(taken)}
+        return Image(data=image.data, encoding="bgr8", header=Header(stamp=taken, frame_id=image.header.frame_id, meta=meta))
+
+    def _take_snapshot(self) -> Image:
+        """One frame from a separate, short-lived stream (warm-up frames first): no control written, closed after."""
+
+        config = dataclasses.replace(self.config, controls={}, image_controls=None, warmup_frames=SNAPSHOT_WARMUP_FRAMES)
+        device_path = self.camera.device_path or self.config.device_path
+        camera = make_camera(dataclasses.replace(config, device_path=device_path), backend=self.backend, **self._twin_plugs)
+        try:
+            camera.open()
+            return self._view_frame(camera)
         finally:
             camera.close()
-        meta = {**image.header.meta, "taken_epoch": repr(time.time())}
-        return Image(data=image.data, encoding="bgr8", header=Header(stamp=time.time(), frame_id=image.header.frame_id,
-                                                                    meta=meta))
 
     def _close(self) -> None:
+        self._view_until = 0.0
+        job = self._snapshot_job
+        if job is not None and job.is_alive():
+            job.join(2.0)
         if self._camera is not None:
             self._camera.close()
 

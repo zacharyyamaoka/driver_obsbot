@@ -108,6 +108,15 @@ def test_the_read_only_part_never_streams_never_writes_and_refuses_configure():
         part.close()
 
 
+def _idle_again(part, timeout_s: float = 5.0):
+    """The viewer window runs out: wait until the part's stream has closed."""
+
+    deadline = time.monotonic() + timeout_s
+    while part.viewing and time.monotonic() < deadline:
+        time.sleep(0.01)
+    assert not part.viewing, "the viewer stream never closed"
+
+
 def _snapshot_of(part, timeout_s: float = 10.0):
     """identify only starts the snapshot (off the deployment's tick); poll reads until one carries it."""
 
@@ -120,17 +129,21 @@ def _snapshot_of(part, timeout_s: float = 10.0):
     raise AssertionError("no snapshot arrived")
 
 
-def test_identify_is_one_snapshot_then_idle_again_and_never_moves_the_gimbal():
+def test_identify_is_one_snapshot_then_idle_again_and_never_moves_the_gimbal(monkeypatch):
     """A viewer's one ask for pixels (the contract's "Identify (snapshot)", RealSense's idle part d01883f): a separate
     short stream opens, one frame is kept, the stream closes; every later read carries that frame, still marked idle,
     and the gimbal and every control are as they were."""
 
+    import driver_obsbot.part as part_module
+
+    monkeypatch.setattr(part_module, "VIEW_WINDOW_S", 0.2)
     part = camera_part("OBSBOT Tiny 4K", device="twin:obsbot", backend="firmware_twin")
     try:
         before, pose = part._controls(), part.camera.ptz
         assert part.read().data.size == 0
         assert part.run("identify").ok
         image = _snapshot_of(part)
+        _idle_again(part)
         assert image.data.ndim == 3 and image.data.shape[2] == 3 and image.encoding == "bgr8"
         assert image.header.meta["stream"] == "idle" and "snapshot_stamp" in image.header.meta
         assert part.read().data.shape == image.data.shape  # carried by every read until the next identify
@@ -150,21 +163,49 @@ def test_identify_never_blocks_the_deployments_tick(monkeypatch):
     skipped" on the PIXY's row). identify only starts it; the frame arrives on a later read."""
 
     part = camera_part("OBSBOT Tiny 4K", device="twin:obsbot", backend="firmware_twin")
-    slow = part._take_snapshot
+    slow = part._open_view
 
-    def take_slowly():
+    def open_slowly():
         time.sleep(0.5)
         return slow()
 
-    monkeypatch.setattr(part, "_take_snapshot", take_slowly)
+    monkeypatch.setattr(part, "_open_view", open_slowly)
     try:
         started = time.monotonic()
         result = part.run("identify")
         assert result.ok and result.values["pending"] is True
         assert time.monotonic() - started < 0.1, "identify waited for the snapshot"
-        assert part.run("identify").values["pending"] is True  # one snapshot at a time: a second ask joins the first
+        assert part.run("identify").values["pending"] is True  # one stream at a time: a second ask joins the first
         assert part.read().data.size == 0  # reads stay idle and quick meanwhile
         assert _snapshot_of(part).data.size
+    finally:
+        part.close()
+
+
+def test_a_viewer_that_keeps_asking_sees_new_frames_from_one_stream(monkeypatch):
+    """The viewer window (part.py docstring, 2026-12-11): asks within VIEW_WINDOW_S keep ONE stream open and reads carry
+    each new frame; with no ask it closes and the part is idle again (the twin's streamer released)."""
+
+    import driver_obsbot.part as part_module
+
+    monkeypatch.setattr(part_module, "VIEW_WINDOW_S", 0.4)
+    part = camera_part("OBSBOT Tiny 4K", device="twin:obsbot", backend="firmware_twin")
+    opens = []
+    real_open = part._open_view
+    monkeypatch.setattr(part, "_open_view", lambda: opens.append(1) or real_open())
+    try:
+        deadline = time.monotonic() + 10
+        while not part.read().data.size and time.monotonic() < deadline:
+            assert part.run("identify").ok  # a viewer asks while it waits for the first frame too
+            time.sleep(0.05)
+        seqs = set()
+        for _ in range(5):
+            time.sleep(0.1)
+            assert part.run("identify").ok
+            seqs.add(part.read().header.meta["snapshot_seq"])
+        assert len(opens) == 1 and len(seqs) >= 3
+        _idle_again(part)
+        assert twin_device("twin:obsbot").streamer is None
     finally:
         part.close()
 
@@ -175,7 +216,7 @@ def test_a_failed_snapshot_is_the_next_identifys_answer(monkeypatch):
     def busy():
         raise RuntimeError("could not open twin:obsbot for capture. Another process may hold the streaming interface")
 
-    monkeypatch.setattr(part, "_take_snapshot", busy)
+    monkeypatch.setattr(part, "_open_view", busy)
     try:
         assert part.run("identify").ok  # started
         deadline = time.monotonic() + 5
